@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -85,7 +85,12 @@ export default function ScheduleDetailScreen() {
   const machines = useConnectionStore((s) => s.machines);
   const pin = usePinSession();
 
-  const refreshKey = `${row?.last_run}|${row?.running}|${row?.state}|${row?.next_run}`;
+  const [deleting, setDeleting] = useState(false);
+  // The relay drops the row once deleted; freezing the key stops the hooks refetching the now-404 schedule.
+  const liveKey = `${row?.last_run}|${row?.running}|${row?.state}|${row?.next_run}`;
+  const keyRef = useRef(liveKey);
+  if (!deleting) keyRef.current = liveKey;
+  const refreshKey = keyRef.current;
   const { detail, error, loading, reload, setDetail } = useScheduleDetail(id, refreshKey);
   const history = useScheduleRuns(id, refreshKey);
 
@@ -146,6 +151,7 @@ export default function ScheduleDetailScreen() {
 
   async function doDelete() {
     setBusy(true);
+    setDeleting(true);
     setActionError(null);
     try {
       const res = await pin.run((p) => deleteSchedule(id, p), `Deleting schedule #${id}.`);
@@ -153,9 +159,11 @@ export default function ScheduleDetailScreen() {
         showSuccess(`Schedule #${id} deleted`);
         router.replace('/scheduler');
       } else {
+        setDeleting(false);
         setConfirmDelete(false);
       }
     } catch (e) {
+      setDeleting(false);
       setConfirmDelete(false);
       const text = describeScheduleError(e);
       setActionError(text);

@@ -70,7 +70,7 @@ def _login(port: int) -> str:
 def _open_ws(port: int, path: str):
     from websockets.sync.client import connect
 
-    ws = connect(f"ws://127.0.0.1:{port}{path}?token={_login(port)}", open_timeout=5, legacy=True)
+    ws = connect(f"ws://127.0.0.1:{port}{path}?token={_login(port)}", open_timeout=5)
     ws.send(json.dumps({"type": "hello", "device": "d", "clientId": "c"}))
     ws.recv(timeout=10)
     return ws
