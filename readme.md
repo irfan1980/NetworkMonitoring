@@ -123,7 +123,7 @@ the `*.example.json`, `monitor.env.example` and `.env.example` templates are mea
 | `GoogleService-Info.plist`, `google-services*.json` | Firebase client configs, from the Firebase console. |
 | `config_maker/sql/` | The whole folder is currently ignored by `.gitignore` (including the `seed/*.example.sql` files), so it must be copied from an existing checkout. |
 
-`relay/state/relay_state.db` (SQLite) holds the only copy of the schedules, plus sessions and push state: back it up with `python relay/state_db.py backup <file>`, never by copying the live file. Existing `relay/state/**/*.json` files are imported once on first start and left in place.
+`relay/state/relay_state.db` (SQLite; on the live server `/home/tj-network-monitor/config/relay_state.db`) holds the only copy of the schedules, plus accounts, sessions and push state: back it up with `python relay/state_db.py backup <file>`, never by copying the live file. Dashboard accounts are managed with `python relay/state_db.py account list|add|set-severity|set-secret|remove` (no `sqlite3` tool needed). Existing `relay/state/**/*.json` files are imported once on first start and left in place.
 
 Also ignored: any `.env` / `*.env`, logs (`**/logs/*`), `relay/state/*`, `relay/ws_*capture*.json`, venvs,
 `node_modules/`, `dashboard/dist/`, caches and editor history (`.history/`). Never paste real values into docs.
@@ -190,7 +190,13 @@ cd gateway; & $env:TEMP\gateway-venv\Scripts\python -m pytest -q -p no:cacheprov
 cd dashboard; yarn install --frozen-lockfile; yarn typecheck; yarn check:firebase; cd ..
 ```
 
-Run the relay tests from `relay\` (its `pytest.ini` sets the paths). Use `py -V:<tag>` (see `py -0`) if `py -3.14` is not found. Last run: relay 1355 passed, 55 skipped; config_maker 224 passed, 10 skipped; gateway 35 passed; dashboard typecheck clean.
+Run the relay tests from `relay\` (its `pytest.ini` sets the paths). Use `py -V:<tag>` (see `py -0`) if `py -3.14` is not found.
+
+## Live server (Azure App Service)
+
+One app, `devmonitoringApp` (Linux, Python 3.14), runs the gateway, the dashboard build and the relay from `/home/tj-network-monitor`:
+`deployed/` (the package, replaced on every deploy), `config/` (`relay_config.json`, `relay_state.db`, `scheduler/`, `logs/`, `backups/`, `scripts/` env files, the Firebase key) and `venv-relay`, `venv-gateway`.
+The Startup Command is `python3 /home/tj-network-monitor/deployed/gateway/supervisor.py`. The GitHub workflow `.github/workflows/Development_devmonitoringApp.yml` builds the package and deploys it into `deployed/` (the SCM site must allow the runner's address); never use the Portal's zip deploy page. Which console to use, manual deploy, rollback, network routes the app needs, push setup and the failure list: [docs/operations.md](docs/operations.md#live-server-azure-app-service) and [docs/relay/push-setup.md](docs/relay/push-setup.md).
 
 ## Documentation
 
@@ -201,7 +207,7 @@ Obsidian vault in `docs/` (rewritten from the code on 2026-12-09 after the origi
 | [docs/index.md](docs/index.md) | Vault home: links every doc |
 | [docs/system-overview.md](docs/system-overview.md) | How services, buses, relay, gateway and dashboard fit together |
 | [docs/runbook.md](docs/runbook.md) | Setup, start/stop order, deploying a machine |
-| [docs/operations.md](docs/operations.md) | Health, alerts, silences, troubleshooting |
+| [docs/operations.md](docs/operations.md) | Health, alerts, silences, troubleshooting, the live Azure server (layout, deploy, consoles, network routes) |
 | [docs/config-reference.md](docs/config-reference.md) | Config files, ports, environment variables |
 | [docs/dashboard-data-contract.md](docs/dashboard-data-contract.md) | Relay HTTP and WebSocket contracts |
 | [docs/relay/_index.md](docs/relay/_index.md) | Relay, config reference, state database |
@@ -209,3 +215,4 @@ Obsidian vault in `docs/` (rewritten from the code on 2026-12-09 after the origi
 | [docs/scheduler/_index.md](docs/scheduler/_index.md) | Scheduler: triggers, runs, config, local scripts |
 | [docs/dashboard/_index.md](docs/dashboard/_index.md), [docs/gateway/_index.md](docs/gateway/_index.md) | Dashboard and gateway |
 | [docs/github-actions.md](docs/github-actions.md), [docs/testing.md](docs/testing.md) | CI/CD and tests |
+| [docs/relay/push-setup.md](docs/relay/push-setup.md) | Push notifications end to end |

@@ -163,7 +163,7 @@ schedules (the only copy), run history, in-flight runs, login sessions (SHA-256 
 windows and shared acks. It uses the rollback journal with a 5 s busy timeout, never WAL (unsafe on network storage),
 and every change is one transaction. On the first start the old JSON files in the state folder are imported once, in
 a transaction, and left untouched; an unreadable one stops the start (`refusing to start: state database ...`) so the
-relay never comes up with empty state. Still files: `scheduler/scheduler.lock` and the logs. Push accounts are the `user_accounts` table (see "Accounts" below);
+relay never comes up with empty state. Still files: `scheduler/scheduler.lock`, `dispatch_sent.json`, `local_runs/` and the logs. Push accounts are the `user_accounts` table (see "Accounts" below);
 an old `auth/push_accounts.json` is imported once and then ignored.
 
 ```
@@ -176,6 +176,10 @@ python state_db.py export <empty dir>                 # old file layout, for rol
 
 Do not copy the live `relay_state.db`. Restore: stop the relay, copy a backup over it, start. Run one relay per state
 folder; see `docs/relay/state-database.md` for the network-storage risks.
+
+## Push notifications
+
+`settings.push.enabled` plus a Firebase service-account key at `settings.push.service_account_file` (default `config/firebase-service-account.json`, relative to this folder; use an absolute path on a server where this folder is replaced by deploys). The relay logs `push enabled (project ...)` or `push disabled: ...` and needs outbound HTTPS to `oauth2.googleapis.com` and `fcm.googleapis.com`. Keys, dashboard side and checks: `docs/relay/push-setup.md`. Live server layout, deploy and troubleshooting: `docs/operations.md`.
 
 ## Accounts (`user_accounts`)
 

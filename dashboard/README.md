@@ -45,7 +45,7 @@ The dashboard is self-contained: its Firebase client configs live in `dashboard/
 | `firebase/google-services-ios.plist` | iOS build (`ios.googleServicesFile`) |
 | `firebase/google-services-web.json` | Web push: `apiKey`, `authDomain`, `projectId`, `storageBucket`, `messagingSenderId`, `appId` and `vapidKey` (Web Push certificate key pair). `app.config.js` injects it into the page (`extra.firebaseWeb`) and passes it to `public/firebase-messaging-sw.js` on the service-worker URL. Restart `expo start` after editing it. |
 
-`EXPO_PUBLIC_FIREBASE_VAPID_KEY` is a fallback when `vapidKey` is missing from the web file. For EAS cloud builds (which do not upload git-ignored files) the Android/iOS files are EAS file variables `GOOGLE_SERVICES_JSON` / `GOOGLE_SERVICES_PLIST` in the `development` environment. Web push works on `http://localhost` or HTTPS only.
+`EXPO_PUBLIC_FIREBASE_VAPID_KEY` is a fallback when `vapidKey` is missing from the web file (it does not replace the other web fields). `yarn check:firebase` validates the web file. The GitHub workflow builds from a checkout, which has none of these git-ignored files, so a web build deployed by the workflow has no browser push until the web file is supplied (setup and checks: `docs/relay/push-setup.md`). For EAS cloud builds (which do not upload git-ignored files) the Android/iOS files are EAS file variables `GOOGLE_SERVICES_JSON` / `GOOGLE_SERVICES_PLIST` in the `development` environment. Web push works on `http://localhost` or HTTPS only.
 
 ## Scripts
 
