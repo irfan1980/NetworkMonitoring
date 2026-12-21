@@ -6,6 +6,7 @@ import { findRun, runSchedule } from '../../services/schedules';
 import { useUIStore } from '../../stores/uiStore';
 import { describeScheduleError, outcomeColor, outcomeLabel } from '../../utils/schedules';
 import type { PinSession } from '../../hooks/usePinSession';
+import type { ScheduleEnv, ScheduleTarget } from '../../types/relay';
 import type { ScheduleRun } from '../../types/schedules';
 import { ActionButton } from './ui';
 
@@ -28,9 +29,11 @@ type Phase =
 interface Props {
   scheduleId: number;
   pin: PinSession;
+  target?: ScheduleTarget;
+  env?: ScheduleEnv | null;
 }
 
-export function TestRunButton({ scheduleId, pin }: Props) {
+export function TestRunButton({ scheduleId, pin, target, env }: Props) {
   const styles = useStyles();
   const showError = useUIStore((s) => s.showError);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
@@ -67,7 +70,7 @@ export function TestRunButton({ scheduleId, pin }: Props) {
   async function start() {
     setPhase({ kind: 'starting' });
     try {
-      const res = await pin.run((p) => runSchedule(scheduleId, p), 'Test run executes the script on the machine now.');
+      const res = await pin.run((p) => runSchedule(scheduleId, p), target === 'local' ? `Test run executes the script on the relay host now, using the ${env ?? 'test'} environment (.env.${env ?? 'test'}).` : 'Test run executes the script on the machine now.');
       if (!aliveRef.current) return;
       if (!res) {
         setPhase({ kind: 'idle' });
@@ -75,6 +78,7 @@ export function TestRunButton({ scheduleId, pin }: Props) {
       }
       if (res.status === 'started') setPhase({ kind: 'waiting', runId: res.run_id });
       else if (res.status === 'skipped_locked') setPhase({ kind: 'neutral', text: `Skipped: already running${res.reason ? ` (${res.reason})` : ''}` });
+      else if (res.status === 'script_not_found' || res.status === 'already_running') setPhase({ kind: 'error', text: `Could not start${res.reason ? `: ${res.reason}` : ''}` });
       else setPhase({ kind: 'neutral', text: `Missed${res.reason ? `: ${res.reason}` : ''}` });
     } catch (e) {
       if (!aliveRef.current) return;

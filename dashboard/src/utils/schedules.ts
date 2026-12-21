@@ -9,7 +9,7 @@ export function healthColor(state: ScheduleHealth): string {
   return colors.unknown;
 }
 
-const FAILURE_OUTCOMES = new Set(['failed', 'timeout', 'script_not_found', 'lost']);
+const FAILURE_OUTCOMES = new Set(['failed', 'timeout', 'script_not_found', 'already_running', 'lost']);
 
 export function outcomeColor(outcome: string | null | undefined): string {
   if (outcome === 'success') return colors.good;
@@ -28,7 +28,8 @@ export function sortSchedules(list: ScheduleSummary[]): ScheduleSummary[] {
   return [...list].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.id - b.id);
 }
 
-export function machineName(machines: Record<number, MachineInfo>, machineId: number): string {
+export function machineName(machines: Record<number, MachineInfo>, machineId: number | null): string {
+  if (machineId == null) return 'Relay host (local)';
   const m = machines[machineId];
   return m ? formatMachineLabel(m.machine_name, m.machine_label_id ?? m.machine_id) : `Machine ${machineId}`;
 }

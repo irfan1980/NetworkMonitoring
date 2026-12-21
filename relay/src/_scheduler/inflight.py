@@ -16,7 +16,7 @@ class ActiveRun:
     run_id: str
     schedule_id: int
     trigger: str
-    machine_id: int
+    machine_id: Optional[int]
     script: str
     args: list[str]
     timeout_s: float
@@ -24,6 +24,7 @@ class ActiveRun:
     retry_delay_s: float
     started_at: str
     attempt: int = 1
+    env: Optional[str] = None
     phase: str = "running"  # running | retry_wait
     retry_at: Optional[str] = None
     task: object = field(default=None, repr=False, compare=False)
@@ -35,7 +36,8 @@ class ActiveRun:
         return f"{self.run_id}-{self.attempt}"
 
     def to_json(self) -> dict:
-        return {f.name: getattr(self, f.name) for f in fields(self) if f.name not in ("task", "waiting", "cancelling", "abandoned")}
+        skip = ("task", "waiting", "cancelling", "abandoned") + (("env",) if self.env is None else ())  # env is unknown to the previous release
+        return {f.name: getattr(self, f.name) for f in fields(self) if f.name not in skip}
 
 
 class InflightStore:

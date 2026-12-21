@@ -115,6 +115,8 @@ def compute_config_issues(config: RelayConfig, schedules=None, state_dir=None) -
 
     machines_by_id = {m.machine_id: m for m in config.machines}
     for schedule in schedules or []:
+        if schedule.machine_id is None:
+            continue
         machine = machines_by_id.get(schedule.machine_id)
         where = {"scheduleId": schedule.id, "machineId": schedule.machine_id}
         if machine is None:

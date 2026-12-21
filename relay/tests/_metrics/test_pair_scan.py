@@ -410,7 +410,6 @@ async def test_fix01_matched_pair_real_data(mysql_scenario, postgresql_scenario)
     facts = mysql_scenario("FIX01")
     settings = Settings(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
     )
     mysql_creds = env.mysql_credentials()
     mysql_driver = MySQLDriver(
@@ -451,7 +450,6 @@ async def test_fix02_unmatched_within_window_real_data(postgresql_scenario):
     facts = postgresql_scenario("FIX02")
     settings = Settings(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
     )
     pg_creds = env.postgresql_credentials()
     pg_driver = PostgreSQLDriver(
@@ -489,7 +487,6 @@ async def test_fix04_lost_real_data(mysql_scenario):
     facts = mysql_scenario("FIX04")
     settings = Settings(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
     )
     mysql_creds = env.mysql_credentials()
     mysql_driver = MySQLDriver(
@@ -519,7 +516,6 @@ async def test_fix09_independence_of_conditions_real_data(postgresql_scenario, m
     facts = postgresql_scenario("FIX09")
     settings = Settings(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
     )
     pg_creds = env.postgresql_credentials()
     pg_driver = PostgreSQLDriver(
@@ -570,7 +566,6 @@ def _settings(**overrides):
             "web_client_id": "w", "web_client_secret": "w",
             "app_client_id": "a", "app_client_secret": "a",
         },
-        "ack_pin": "1234",
     }
     base.update(overrides)
     return Settings.model_validate(base)

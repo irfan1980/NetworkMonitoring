@@ -64,7 +64,7 @@ def _import_schedules(conn: sqlite3.Connection, path: Path) -> int:
     if len(set(ids)) != len(ids):
         raise _bad(path, "duplicate schedule ids")
     for schedule in schedules:
-        conn.execute("INSERT INTO schedules(id, body) VALUES (?, ?)", (schedule.id, json.dumps(schedule.model_dump(mode="json"))))
+        conn.execute("INSERT INTO schedules(id, body) VALUES (?, ?)", (schedule.id, json.dumps(schedule.stored())))
     conn.execute(
         "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
         (META_NEXT_SCHEDULE_ID, str(max(declared, max(ids, default=0) + 1))),

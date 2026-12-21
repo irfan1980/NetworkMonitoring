@@ -201,7 +201,7 @@ AUTH = {"web_client_id": "w", "web_client_secret": "ws", "app_client_id": "a", "
 
 def _config(tmp_path, port, db_port):
     config = {
-        "settings": {"bind_host": "127.0.0.1", "port": port, "ack_pin": "1234", "auth": AUTH, "node_poll_seconds": 1},
+        "settings": {"bind_host": "127.0.0.1", "port": port, "auth": AUTH, "node_poll_seconds": 1},
         "machines": [{
             "machine_id": 1, "machine_ip": "127.0.0.1", "machine_port": db_port, "machine_name": "m", "machine_type": "L",
             "machine_os": "Windows",
@@ -342,3 +342,27 @@ def test_no_log_port_in_use_is_reported_on_stderr_and_logged(tmp_path):
 def test_unknown_argument_exits_2_with_usage_and_starts_nothing():
     proc = subprocess.run([sys.executable, "run.py", "--nope"], cwd=RELAY_DIR, capture_output=True, text=True, timeout=30)
     assert proc.returncode == 2 and "usage: run.py" in proc.stderr and "--nope" in proc.stderr
+
+
+def test_schedule_log_gets_scheduler_records_and_output_only_there(tmp_path):
+    fl = FileLogging(tmp_path, clock=Clock(datetime(2026, 10, 7)))
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    try:
+        fl.install()
+        logging.getLogger("relay.scheduler").info("run A ended")
+        logging.getLogger("relay.scheduler.local").warning("local run A killed")
+        logging.getLogger("relay.scheduler.output").info("run A stdout begin\nbody\nrun A stdout end")
+        logging.getLogger("relay.other").info("unrelated")
+    finally:
+        fl.stop()
+        for h in list(root.handlers):
+            root.removeHandler(h)
+        for h in saved_handlers:
+            root.addHandler(h)
+        root.setLevel(saved_level)
+        logging.captureWarnings(False)
+    sched = (tmp_path / "2026-10-07_schedule_log.log").read_text(encoding="utf-8")
+    info = (tmp_path / "2026-10-07_info_log.log").read_text(encoding="utf-8")
+    assert "run A ended" in sched and "local run A killed" in sched and "body" in sched and "unrelated" not in sched
+    assert "run A ended" in info and "local run A killed" in info and "body" not in info

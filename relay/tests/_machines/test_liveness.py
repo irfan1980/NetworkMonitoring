@@ -13,7 +13,6 @@ from _metrics.down_confirm import DownConfirm
 def _settings(**overrides) -> Settings:
     base = dict(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
         machine_poll_seconds=1,
         machine_poll_timeout_seconds=1,
     )

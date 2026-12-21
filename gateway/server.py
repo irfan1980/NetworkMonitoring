@@ -268,7 +268,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stdout)
     port = int(os.environ.get("GATEWAY_PORT") or os.environ.get("WEBSITES_PORT") or 8000)
     host = os.environ.get("GATEWAY_HOST", "0.0.0.0")
-    static_dir = Path(os.environ.get("GATEWAY_STATIC_DIR", "/home/site/wwwroot/dashboard"))
+    static_dir = Path(os.environ.get("GATEWAY_STATIC_DIR", "/home/tj-network-monitor/deployed/dashboard"))
     upstream = os.environ.get("RELAY_UPSTREAM", "127.0.0.1:8085")
     app = make_app(static_dir, upstream)
     log.info("gateway listening on %s:%s, static %s, relay %s", host, port, static_dir, upstream)

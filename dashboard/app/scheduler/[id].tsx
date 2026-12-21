@@ -203,7 +203,7 @@ export default function ScheduleDetailScreen() {
     `${set != null ? set : def}${unit}${origin(key, set != null)}`;
   const timeoutText = () => {
     const value = ctl.timeout_s ?? eff.timeout_s;
-    const text = detail.timeout_display ?? (value === 0 ? 'none' : `${value} s`);
+    const text = detail.timeout_display ?? `${value} s`;
     return `${text}${origin('timeout_s', ctl.timeout_s != null)}`;
   };
 
@@ -216,12 +216,13 @@ export default function ScheduleDetailScreen() {
         <Pill label={live.state.toUpperCase()} color={color} />
         {live.running ? <Pill label="RUNNING" color={colors.accent} /> : null}
         {!detail.enabled ? <Pill label="DISABLED" color={colors.unknown} /> : null}
+        {detail.target === 'local' && detail.env === 'production' ? <Pill label="PRODUCTION" color={colors.warn} /> : null}
       </View>
       {live.reason ? <Text style={[styles.reason, { color: live.state === 'red' ? colors.bad : colors.textMuted }]}>{live.reason}</Text> : null}
 
       <View style={styles.section}>
         <View style={styles.actions}>
-          <TestRunButton scheduleId={id} pin={pin} />
+          <TestRunButton scheduleId={id} pin={pin} target={detail.target} env={detail.env} />
           {live.running ? <StopRunButton scheduleId={id} pin={pin} /> : null}
           <ActionButton label={detail.enabled ? 'Disable' : 'Enable'} onPress={toggleEnabled} disabled={busy} />
           <ActionButton label="Edit" onPress={() => setEditing(true)} disabled={busy} />
@@ -245,6 +246,7 @@ export default function ScheduleDetailScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Schedule</Text>
         <KV k="Machine" v={machineName(machines, detail.machine_id)} />
+        {detail.target === 'local' ? <KV k="Environment" v={detail.env ?? 'test'} /> : null}
         <KV k="Script" v={detail.script} />
         <KV k="Arguments" v={detail.args.length ? detail.args.join(' ') : 'none'} />
         <KV k="Trigger" v={triggerDetailText(detail)} />

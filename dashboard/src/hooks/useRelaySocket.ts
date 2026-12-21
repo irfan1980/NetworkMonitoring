@@ -280,6 +280,11 @@ export function useRelaySocket() {
         useConnectionStore.setState({ rootAlerts: nextRoot });
         return;
       }
+
+      // sendAck prefers the root socket, so its reply arrives here (same handling as the per-machine path).
+      if (msg.type === 'ackResult') {
+        store.applyAckResult(msg as unknown as AckResultMessage);
+      }
     }
 
     function connectRoot() {
@@ -331,13 +336,13 @@ export function useRelaySocket() {
     for (const ws of allChildWsRef.current) ws.send(payload);
   }
 
-  function sendAck(alertId: string, pin: string) {
+  function sendAck(alertId: string, secret: string) {
     if (FORCE_FIXTURE) {
       useConnectionStore.getState().applyAck({ type: 'ack', alertId, ackedBy: device, ackedAt: new Date().toISOString() });
       return;
     }
-    const payload = JSON.stringify({ type: 'ack', alertId, ackedBy: device, pin });
-    // Every socket verifies the PIN and counts failures, so a single socket must receive it.
+    const payload = JSON.stringify({ type: 'ack', alertId, ackedBy: device, account_secret: secret });
+    // Every socket verifies the secret and counts failures, so a single socket must receive it.
     const root = rootWsRef.current;
     if (root && root.readyState === WebSocket.OPEN) {
       root.send(payload);

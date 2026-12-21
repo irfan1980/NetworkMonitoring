@@ -190,7 +190,6 @@ def test_from_settings_reads_c22_fields_not_hardcoded_defaults():
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "down_confirm_soft_min_ms": 4242,
             "unread_min_ms": 7777,
         }

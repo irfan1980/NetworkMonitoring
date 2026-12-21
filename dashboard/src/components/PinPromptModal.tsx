@@ -15,8 +15,7 @@ const useStyles = createThemedStyles((c) => ({
     borderWidth: 1,
     borderColor: c.border,
     color: c.textPrimary,
-    fontSize: 20,
-    letterSpacing: 6,
+    fontSize: 16,
     textAlign: 'center',
     paddingVertical: 10,
   },
@@ -36,7 +35,7 @@ interface Props {
   resetKey?: number;
   busy?: boolean;
   onCancel: () => void;
-  onSubmit: (pin: string) => void;
+  onSubmit: (secret: string) => void;
 }
 
 export function PinPromptModal({
@@ -66,7 +65,7 @@ export function PinPromptModal({
     onSubmit(pin.trim());
   }
 
-  // On web the PIN input can sit inside a <form>; intercept Enter to avoid a native submit/reload.
+  // On web the secret input can sit inside a <form>; intercept Enter to avoid a native submit/reload.
   function handleKeyPress(e: { nativeEvent?: { key?: string }; preventDefault?: () => void }) {
     if (e.nativeEvent?.key === 'Enter') {
       e.preventDefault?.();
@@ -88,9 +87,11 @@ export function PinPromptModal({
           <TextInput
             value={pin}
             onChangeText={setPin}
-            placeholder="PIN"
+            placeholder="Account secret"
             placeholderTextColor={colors.textMuted}
-            keyboardType="number-pad"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect={false}
             secureTextEntry
             style={[styles.input, errorText ? styles.inputError : null]}
             autoFocus
@@ -101,7 +102,7 @@ export function PinPromptModal({
           />
           {errorText ? (
             <Text style={styles.errorText}>
-              {errorText === 'invalid_pin' ? 'Wrong PIN. Try again.' : errorText}
+              {errorText === 'invalid_secret' ? 'Wrong account secret' : errorText}
             </Text>
           ) : null}
           <View style={styles.row}>

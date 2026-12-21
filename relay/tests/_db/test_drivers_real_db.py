@@ -20,7 +20,6 @@ def _settings(**overrides) -> Settings:
             "app_client_id": "a",
             "app_client_secret": "a",
         },
-        ack_pin="1234",
     )
     base.update(overrides)
     return Settings(**base)

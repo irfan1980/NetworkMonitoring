@@ -12,7 +12,6 @@ from _metrics.readability import ReadStatus
 def _settings(**overrides) -> Settings:
     base = dict(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
         tcp_timeout_ms=3000,
         query_timeout_ms_default=500,
         emulator_timeout_ms=800,

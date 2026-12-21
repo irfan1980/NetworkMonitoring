@@ -68,11 +68,11 @@ def test_no_origin_without_token_is_still_401(client):
 
 
 def test_preflight_from_allowed_origin_is_answered_204(client):
-    r = _preflight(client, PUBLIC, "/api/schedules", "POST", "authorization, content-type, x-ack-pin")
+    r = _preflight(client, PUBLIC, "/api/schedules", "POST", "authorization, content-type, x-account-secret")
     assert r.status_code == 204
     assert r.headers["access-control-allow-origin"] == PUBLIC
     assert "POST" in r.headers["access-control-allow-methods"]
-    assert "x-ack-pin" in r.headers["access-control-allow-headers"]
+    assert "x-account-secret" in r.headers["access-control-allow-headers"]
 
 
 def test_preflight_from_disallowed_origin_is_403_without_cors_headers(client):

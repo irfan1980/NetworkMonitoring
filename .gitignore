@@ -76,8 +76,14 @@ relay/config/*.json
 !relay/config/*.example.json
 relay/config/*.plist
 
-# scripts
-scripts/
+# scripts: live folders ship; _* and local-* are local-only; secrets and venvs stay on the host
+scripts/_*
+scripts/local-*
+scripts/.env*
+!scripts/.env.example
+scripts/.venv/
+scripts/**/config.json
+scripts/**/*.sql
 
 # config_maker: input + everything it generates
 config_maker/

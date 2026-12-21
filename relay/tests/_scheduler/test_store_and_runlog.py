@@ -82,9 +82,9 @@ def rec(outcome, started=None, **extra) -> dict:
 
 def test_success_resets_failures_and_failures_count(tmp_path):
     log = make_log(tmp_path)
-    for outcome in ("failed", "timeout", "script_not_found", "lost"):
+    for outcome in ("failed", "timeout", "script_not_found", "already_running", "lost"):
         log.append(1, rec(outcome))
-    assert log.state(1).consecutive_failures == 4
+    assert log.state(1).consecutive_failures == 5
     state = log.append(1, rec("success"))
     assert state.consecutive_failures == 0
     assert state.color(3) == "green"
@@ -338,3 +338,20 @@ async def test_the_loop_purges_at_start_and_then_only_once_a_day(tmp_path):
     sched._next_purge = 0.0
     sched._maybe_purge()
     assert not sched._purge_tasks and loop_mod.PURGE_INTERVAL_SECONDS == 86400
+
+
+def test_remote_schedules_are_stored_without_the_local_only_fields(tmp_path):
+    from _state.database import Database
+    from _scheduler.inflight import ActiveRun, InflightStore
+    store = ScheduleStore(tmp_path)
+    remote = store.create(schedule_input())
+    local = store.create(schedule_input(target="local", machine_id=None, script="job/run.py", env="production"))
+    raw = {r[0]: json.loads(r[1]) for r in Database.for_dir(tmp_path).query("SELECT id, body FROM schedules")}
+    assert "target" not in raw[remote.id] and "env" not in raw[remote.id]
+    assert raw[local.id]["target"] == "local" and raw[local.id]["env"] == "production"
+    assert ScheduleStore(tmp_path).get(remote.id) == remote
+
+    run = ActiveRun("r1", remote.id, "manual", 1, "x.py", [], 0, 0, 0, "2026-01-01T00:00:00Z")
+    assert "env" not in run.to_json()
+    assert ActiveRun(**{**run.to_json()}).env is None
+    assert ActiveRun("r2", local.id, "manual", None, "x.py", [], 0, 0, 0, "2026-01-01T00:00:00Z", env="test").to_json()["env"] == "test"

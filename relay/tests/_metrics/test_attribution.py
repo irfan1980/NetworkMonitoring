@@ -24,7 +24,6 @@ def _settings_dict(**overrides):
             "web_client_id": "w", "web_client_secret": "w",
             "app_client_id": "a", "app_client_secret": "a",
         },
-        "ack_pin": "1234",
     }
     base.update(overrides)
     return base

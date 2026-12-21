@@ -14,7 +14,6 @@ from _metrics.readability import ReadStatus
 def _settings(**overrides) -> Settings:
     base = dict(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
         poll_seconds=1,
     )
     base.update(overrides)

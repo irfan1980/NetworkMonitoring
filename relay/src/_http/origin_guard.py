@@ -7,7 +7,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from _lib.origin_check import is_origin_allowed
 
 ALLOWED_METHODS = "GET, POST, PUT, DELETE, OPTIONS"
-ALLOWED_HEADERS = "authorization, content-type, x-ack-pin"
+ALLOWED_HEADERS = "authorization, content-type, x-account-secret"
 PREFLIGHT_MAX_AGE = "600"
 ORIGIN_FORBIDDEN_BODY = json.dumps({"detail": "origin_forbidden"}).encode()
 

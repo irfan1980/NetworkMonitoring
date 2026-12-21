@@ -84,7 +84,6 @@ def make_config_dict(**overrides: Any) -> dict:
                 "app_client_id": "test_app_id",
                 "app_client_secret": "test_app_secret",
             },
-            "ack_pin": "1234",
         },
         "alerts": {},
         "machines": [

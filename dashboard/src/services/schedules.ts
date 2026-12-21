@@ -10,6 +10,7 @@ import {
 import type {
   CheckScriptResult,
   FieldError,
+  LocalScriptsResult,
   PreviewResult,
   RunsPage,
   RunStartResult,
@@ -50,18 +51,18 @@ async function parseError(res: Response): Promise<ScheduleApiError> {
   return new ScheduleApiError(res.status, code, message, fieldErrors);
 }
 
-async function request<T>(method: string, url: string, opts: { body?: unknown; pin?: string } = {}): Promise<T> {
+async function request<T>(method: string, url: string, opts: { body?: unknown; secret?: string } = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['content-type'] = 'application/json';
-  if (opts.pin) headers['X-Ack-Pin'] = opts.pin;
+  if (opts.secret) headers['X-Account-Secret'] = opts.secret;
   const res = await relayFetch(url, { method, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
   if (!res.ok) throw await parseError(res);
   return (await res.json()) as T;
 }
 
-function fixtureGate(pin?: string) {
-  if (pin === '0000') throw new ScheduleApiError(401, 'invalid_pin', 'invalid_pin');
-  if (pin === '9999') throw new ScheduleApiError(429, 'rate_limited', 'rate_limited');
+function fixtureGate(secret?: string) {
+  if (secret === 'wrong-secret') throw new ScheduleApiError(401, 'invalid_secret', 'invalid_secret');
+  if (secret === 'rate-limited') throw new ScheduleApiError(429, 'rate_limited', 'rate_limited');
 }
 
 export async function getSchedule(id: number): Promise<ScheduleDetail> {
@@ -84,52 +85,60 @@ export async function previewTrigger(trigger: Trigger): Promise<PreviewResult> {
   return request<PreviewResult>('POST', `${BASE}/preview`, { body: { trigger } });
 }
 
-export async function createSchedule(input: ScheduleInput, pin: string): Promise<ScheduleDetail> {
+export async function createSchedule(input: ScheduleInput, secret: string): Promise<ScheduleDetail> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    fixtureGate(secret);
     return { ...buildFixtureDetail(1)!, ...input, id: 99 } as unknown as ScheduleDetail;
   }
-  return request<ScheduleDetail>('POST', BASE, { body: input, pin });
+  return request<ScheduleDetail>('POST', BASE, { body: input, secret });
 }
 
-export async function updateSchedule(id: number, input: ScheduleInput, pin: string): Promise<ScheduleDetail> {
+export async function updateSchedule(id: number, input: ScheduleInput, secret: string): Promise<ScheduleDetail> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    fixtureGate(secret);
     return { ...buildFixtureDetail(id)!, ...input } as unknown as ScheduleDetail;
   }
-  return request<ScheduleDetail>('PUT', `${BASE}/${id}`, { body: input, pin });
+  return request<ScheduleDetail>('PUT', `${BASE}/${id}`, { body: input, secret });
 }
 
-export async function deleteSchedule(id: number, pin: string): Promise<{ deleted: boolean; id: number }> {
+export async function deleteSchedule(id: number, secret: string): Promise<{ deleted: boolean; id: number }> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    fixtureGate(secret);
     return { deleted: true, id };
   }
-  return request('DELETE', `${BASE}/${id}`, { pin });
+  return request('DELETE', `${BASE}/${id}`, { secret });
 }
 
-export async function setScheduleEnabled(id: number, enabled: boolean, pin: string): Promise<ScheduleDetail> {
+export async function setScheduleEnabled(id: number, enabled: boolean, secret: string): Promise<ScheduleDetail> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    fixtureGate(secret);
     return { ...buildFixtureDetail(id)!, enabled };
   }
-  return request<ScheduleDetail>('POST', `${BASE}/${id}/${enabled ? 'enable' : 'disable'}`, { pin });
+  return request<ScheduleDetail>('POST', `${BASE}/${id}/${enabled ? 'enable' : 'disable'}`, { secret });
 }
 
-export async function checkScript(machineId: number, script: string, pin: string): Promise<CheckScriptResult> {
+export async function checkScript(machineId: number | null, script: string, secret: string): Promise<CheckScriptResult> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    fixtureGate(secret);
     return buildFixtureCheck(script);
   }
-  return request<CheckScriptResult>('POST', `${BASE}/check-script`, { body: { machine_id: machineId, script }, pin });
+  const body = machineId == null ? { target: 'local', script } : { machine_id: machineId, script };
+  return request<CheckScriptResult>('POST', `${BASE}/check-script`, { body, secret });
 }
 
-export async function runSchedule(id: number, pin: string): Promise<RunStartResult> {
+export async function listLocalScripts(): Promise<LocalScriptsResult> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    return { enabled: true, env_files: { test: true, production: false }, scripts: [{ path: 'demo/run.py', has_config: true, scheduled_by: [] }, { path: 'demo/other.py', has_config: false, scheduled_by: [2] }] };
+  }
+  return request<LocalScriptsResult>('GET', `${BASE}/local/scripts`);
+}
+
+export async function runSchedule(id: number, secret: string): Promise<RunStartResult> {
+  if (FORCE_FIXTURE) {
+    fixtureGate(secret);
     return buildFixtureRunStart(id);
   }
-  return request<RunStartResult>('POST', `${BASE}/${id}/run`, { pin });
+  return request<RunStartResult>('POST', `${BASE}/${id}/run`, { secret });
 }
 
 export async function findRun(id: number, runId: string): Promise<ScheduleRun | null> {
@@ -141,10 +150,10 @@ export async function findRun(id: number, runId: string): Promise<ScheduleRun | 
   return page.runs.find((r) => r.run_id === runId) ?? null;
 }
 
-export async function stopSchedule(id: number, pin: string): Promise<StopRunResult> {
+export async function stopSchedule(id: number, secret: string): Promise<StopRunResult> {
   if (FORCE_FIXTURE) {
-    fixtureGate(pin);
+    fixtureGate(secret);
     return { run_id: `fx-stop-${id}`, status: 'cancelled' };
   }
-  return request<StopRunResult>('POST', `${BASE}/${id}/stop`, { pin });
+  return request<StopRunResult>('POST', `${BASE}/${id}/stop`, { secret });
 }

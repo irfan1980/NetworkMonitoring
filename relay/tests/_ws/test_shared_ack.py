@@ -36,7 +36,7 @@ def test_ack_is_stored_shown_on_the_wire_and_broadcast_to_every_client(client):
     with client.websocket_connect(f"/ws?{AUTH_QS}") as a, client.websocket_connect(f"/ws?{AUTH_QS}") as b:
         assert _alert(_hello(a))["acknowledged"] is False
         _hello(b)
-        a.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "pin": "1234"})
+        a.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "account_secret": "test-secret"})
         assert a.receive_json() == {"type": "ackResult", "alertId": "machine:4", "ok": True, "reason": None}
         for ws in (a, b):
             alert = _alert(ws.receive_json())
@@ -50,8 +50,8 @@ def test_a_wrong_pin_stores_nothing(client):
     _raise(client)
     with client.websocket_connect(f"/ws?{AUTH_QS}") as ws:
         _hello(ws)
-        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "pin": "0000"})
-        assert ws.receive_json()["reason"] == "invalid_pin"
+        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "account_secret": "0000"})
+        assert ws.receive_json()["reason"] == "invalid_secret"
     assert not client.app.state.alert_acks.is_acked("machine:4")
 
 

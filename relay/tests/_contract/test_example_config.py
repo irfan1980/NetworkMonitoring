@@ -21,7 +21,7 @@ def test_the_example_is_valid_minimal_and_holds_nothing_real():
     assert raw["settings"]["bind_host"] == "127.0.0.1" and raw["settings"]["port"] == 8085
     assert raw["settings"]["push"] == {"enabled": False}
     assert raw["settings"]["auth"] == {}
-    assert raw["settings"]["ack_pin"].startswith("REPLACE_ME")
+    assert "ack_pin" not in raw["settings"]
     assert raw["service_busses"] == [] and raw["alerts"] == {} and "scheduler" not in raw
     assert [m.machine_ip for m in config.machines] == ["127.0.0.1"] and len(config.machines) == 1
     machine = config.machines[0]

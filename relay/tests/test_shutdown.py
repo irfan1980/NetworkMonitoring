@@ -81,7 +81,7 @@ def test_ctrl_c_stops_the_relay_quickly_with_ws_clients_children_and_a_hung_db(t
     db_port, relay_port = _free_port(), _free_port()
     db = _hang_mysql.start(db_port)
     config = {
-        "settings": {"bind_host": "127.0.0.1", "port": relay_port, "ack_pin": "1234", "auth": AUTH, "node_poll_seconds": 1},
+        "settings": {"bind_host": "127.0.0.1", "port": relay_port, "auth": AUTH, "node_poll_seconds": 1},
         "machines": [{
             "machine_id": 1, "machine_ip": "127.0.0.1", "machine_port": db_port, "machine_name": "m", "machine_type": "L",
             "machine_os": "Windows", "machine_scheduler": True,

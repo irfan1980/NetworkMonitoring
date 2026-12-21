@@ -39,7 +39,7 @@ class ScheduleStore:
         self._next_id = max(declared, max(self._schedules, default=0) + 1)
 
     def _save(self) -> None:
-        rows = [(s.id, json.dumps(s.model_dump(mode="json"))) for s in self.list()]
+        rows = [(s.id, json.dumps(s.stored())) for s in self.list()]
         next_id = self._next_id
 
         def apply(conn) -> None:

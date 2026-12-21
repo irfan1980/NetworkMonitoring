@@ -229,7 +229,6 @@ async def test_from_settings_reads_c6_fields_not_hardcoded_defaults():
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "per_server_timeout_ms": 111,
             "server_budget_ms": 222,
             "poll_hard_timeout_ms": 333,
@@ -250,7 +249,6 @@ async def test_from_settings_value_actually_reaches_the_stage_chain():
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "per_server_timeout_ms": 20,
             "server_budget_ms": 15000,
         }
@@ -270,7 +268,6 @@ async def test_from_settings_poll_hard_timeout_ms_actually_reaches_run_cycle_c2(
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "poll_hard_timeout_ms": 20,
         }
     )

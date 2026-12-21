@@ -18,16 +18,16 @@ def test_reload_picks_up_a_real_on_disk_change(write_config, config_dict):
     path = write_config(config_dict)
     app = create_app(path)
     client = TestClient(app)
-    assert app.state.config_store.get().settings.ack_pin == "1234"
+    assert app.state.config_store.get().settings.log_retention_days == 30
 
-    config_dict["settings"]["ack_pin"] = "9999"
+    config_dict["settings"]["log_retention_days"] = 99
     time.sleep(0.02)
     write_config(config_dict)
 
     resp = client.post(f"/config/reload?{AUTH_QS}")
     assert resp.status_code == 200
     assert resp.json() == {"reloaded": True, "error": None}
-    assert app.state.config_store.get().settings.ack_pin == "9999"
+    assert app.state.config_store.get().settings.log_retention_days == 99
 
 
 def test_o7_reload_applies_new_bus_config_before_the_next_poll_rebuilds_the_object_graph(write_config, config_dict):
@@ -63,4 +63,4 @@ def test_reload_reports_failure_and_keeps_last_known_good(write_config, config_d
     body = resp.json()
     assert body["reloaded"] is False
     assert body["error"]
-    assert app.state.config_store.get().settings.ack_pin == "1234"
+    assert app.state.config_store.get().settings.log_retention_days == 30

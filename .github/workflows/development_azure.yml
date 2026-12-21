@@ -1,6 +1,7 @@
 # Dashboard (dashboard/, Expo web export), gateway (gateway/) and relay (relay/) deployed together as ONE package to the one
 # App Service, devmonitoringApp (same azure/webapps-deploy action, slot and publish-profile secret as before).
-# Package layout = /home/site/wwwroot: dashboard/ gateway/ relay/. Runtime data lives in /home/relay, outside wwwroot.
+# Package layout = /home/tj-network-monitor/deployed: dashboard/ gateway/ relay/ scripts/. Runtime data (config/) and the
+# virtualenvs are siblings of deployed/ and are never touched by a deploy. /home/site/wwwroot is not used.
 # Requires the App Service setting SCM_DO_BUILD_DURING_DEPLOYMENT=false (see docs/github-actions.md).
 
 name: Build and deploy Dashboard + Gateway + Relay to Azure Web App - devmonitoringApp
@@ -13,6 +14,7 @@ on:
       - 'dashboard/**'
       - 'gateway/**'
       - 'relay/**'
+      - 'scripts/**'
       - '.github/workflows/development_azure.yml'
   workflow_dispatch:
 
@@ -47,7 +49,7 @@ jobs:
         working-directory: dashboard
         run: npx expo export --platform web --output-dir dist --clear
 
-      # Python dependencies are not shipped: gateway/supervisor.py builds one virtualenv per folder under /home/relay.
+      # Python dependencies are not shipped: gateway/supervisor.py builds one virtualenv per folder under /home/tj-network-monitor.
       - name: Package dashboard, gateway and relay
         run: |
           set -euo pipefail
@@ -56,9 +58,14 @@ jobs:
           cp -a dashboard/dist/. stage/dashboard/
           cp -a gateway stage/gateway
           cp -a relay stage/relay
+          # scripts/ -> deployed/scripts (the relay's default scripts root); _* and local-* are local-only, secrets/venvs stay on the host
+          cp -a scripts stage/scripts
+          find stage/scripts -mindepth 1 -maxdepth 1 \( -name '_*' -o -name 'local-*' -o -name '.env*' -o -name '.venv' \) -exec rm -rf {} +
+          rm -f stage/scripts/.env.example
+          find stage/scripts -name config.json -delete
           rm -rf stage/gateway/tests stage/gateway/pytest.ini stage/gateway/requirements-dev.txt stage/relay/tests stage/relay/pytest.ini
           find stage \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
-          # wwwroot holds only static files and Python sources: tell Kudu not to run an Oryx build (best effort,
+          # deployed/ holds only static files and Python sources: tell Kudu not to run an Oryx build (best effort,
           # the App Service setting is what is relied on)
           printf '[config]\nSCM_DO_BUILD_DURING_DEPLOYMENT=false\n' > stage/.deployment
           test -f stage/gateway/supervisor.py && test -f stage/gateway/server.py && test -f stage/relay/run.py
@@ -85,9 +92,9 @@ jobs:
         with:
           name: devmonitoringapp-package
 
-      # One OneDeploy of the whole wwwroot. clean is set explicitly: files left from older deployments (old hashed
-      # dashboard bundles) are removed. Data in /home/relay is outside wwwroot and not touched. restart starts the
-      # new supervisor.py (gateway + relay).
+      # One OneDeploy of the whole package into deployed/. clean empties exactly that folder first (old hashed dashboard
+      # bundles go); config/ and the venvs are its siblings and must never be a target-path. restart restarts the app on
+      # whatever startup command is set (portal), see docs/operations.md.
       - name: 'Deploy to Azure Web App'
         uses: azure/webapps-deploy@v3
         id: deploy-to-webapp
@@ -97,6 +104,6 @@ jobs:
           publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_21FA5A948323482DA2875B8A95BDD27D }}
           package: devmonitoringapp.zip
           type: zip
-          target-path: /home/site/wwwroot
+          target-path: /home/tj-network-monitor/deployed
           clean: true
           restart: true

@@ -113,6 +113,22 @@ export const FIXTURE_SCHEDULES: ScheduleSummary[] = [
     running: false,
     reason: 'machine offline',
   },
+  {
+    id: 6,
+    name: 'Products sync (local)',
+    target: 'local',
+    env: 'production',
+    machine_id: null,
+    script: 'mars_abafar_products/run.py',
+    trigger_summary: 'daily at 03:00 UTC',
+    next_run: iso(6 * HOUR),
+    last_run: null,
+    last_outcome: null,
+    consecutive_failures: 0,
+    fail_threshold: 3,
+    state: 'grey',
+    running: false,
+  },
 ];
 
 const TRIGGERS: Record<number, Trigger> = {
@@ -121,6 +137,7 @@ const TRIGGERS: Record<number, Trigger> = {
   3: { kind: 'weekly', time: '09:00', days_of_week: [1, 5] },
   4: { kind: 'event', event: 'after_schedule', after_schedule_id: 1, on: 'success' },
   5: { kind: 'monthly', time: '23:30', day_of_month: -1 },
+  6: { kind: 'daily', time: '03:00' },
 };
 
 export function buildFixtureDetail(id: number): ScheduleDetail | null {

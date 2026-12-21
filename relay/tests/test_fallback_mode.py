@@ -39,7 +39,6 @@ def seed_old_state(state: Path) -> None:
 def main_config(port: int = 8085) -> dict:
     cfg = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     cfg["settings"]["port"] = port
-    cfg["settings"]["ack_pin"] = "1234"
     cfg["machines"][0]["machine_scheduler"] = True
     return cfg
 

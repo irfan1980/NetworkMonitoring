@@ -113,7 +113,7 @@ export function RedAlertBanner({ alert, otherActiveCount, onSilence, onAck }: Pr
 						onPress={() => setPinVisible(true)}
 					>
 						<Text style={[styles.btnText, { color: "#3a0000" }]}>
-							Acknowledge (PIN)
+							Acknowledge
 						</Text>
 					</Pressable>
 					<PushMuteButton alertId={alert.alertId} compact />
@@ -124,7 +124,7 @@ export function RedAlertBanner({ alert, otherActiveCount, onSilence, onAck }: Pr
 				visible={pinVisible}
 				title="Acknowledge"
 				subtitle={`This acknowledges the alert for every account. ${ACK_NOTE}`}
-				errorText={ackError === "invalid_pin" ? ackError : null}
+				errorText={ackError === "invalid_secret" ? ackError : null}
 				onCancel={() => {
 					setPinVisible(false);
 					clearAckError(alert.alertId);

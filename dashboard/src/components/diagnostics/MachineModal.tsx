@@ -93,7 +93,7 @@ export function MachineModal({ visible, machineId, onClose, onSelectPlatform }: 
   const nodes = machine?.nodes ?? [];
 
   const machineSchedules = useMemo(
-    () => sortSchedules(Object.values(allSchedules).filter((sc) => sc.machine_id === machineId)),
+    () => sortSchedules(Object.values(allSchedules).filter((sc) => sc.machine_id === machineId && sc.target !== 'local')),
     [allSchedules, machineId]
   );
 

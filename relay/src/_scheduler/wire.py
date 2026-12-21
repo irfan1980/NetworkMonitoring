@@ -26,7 +26,7 @@ def schedule_row(schedule: Schedule, config, health, runlog, loop) -> dict:
     state = run_state.color(threshold)
     reason: Optional[str] = None
 
-    blocked = _machine_reason(machine, health)
+    blocked = None if schedule.target == "local" else _machine_reason(machine, health)
     if not schedule.enabled:
         state, reason = "grey", "disabled"
     elif blocked is not None:
@@ -55,8 +55,10 @@ def schedule_row(schedule: Schedule, config, health, runlog, loop) -> dict:
     row = {
         "id": schedule.id,
         "name": schedule.name,
+        "target": schedule.target,
         "machine_id": schedule.machine_id,
         "script": schedule.script,
+        "env": schedule.env,
         "trigger_summary": summarize(schedule.trigger),
         "next_run": next_run,
         "last_run": run_state.last_run,

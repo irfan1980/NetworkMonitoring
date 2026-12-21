@@ -27,8 +27,8 @@ export async function relayFetch(url: string, init: RequestInit = {}): Promise<R
     try {
       detail = (await res.clone().json())?.detail;
     } catch {}
-    // A rejected write PIN is not a session failure.
-    if (detail === 'invalid_pin') return res;
+    // A rejected account secret is not a session failure.
+    if (detail === 'invalid_secret') return res;
     if (detail === 'session_invalid' || !token) {
       notifySessionInvalid();
       throw new RelayUnauthorizedError();

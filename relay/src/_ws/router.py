@@ -15,7 +15,7 @@ from _ws.estate_payload import machine_alerts_wire, static_snapshot_sections
 from _ws.machine_scope import build_machine_sections, machines_wire
 from _ws.payload import _ordered, _now_iso
 from _scheduler.wire import scheduler_alerts_wire, schedules_wire
-from _ops.silence import PinRateLimited, PinRejected
+from _ops.silence import SecretRateLimited, SecretRejected
 from _ws.rate_limit import AckRateLimiter
 from _ws.session import WsSession
 
@@ -43,16 +43,16 @@ router = APIRouter()
 _PUSH_POLL_SECONDS = 1.0
 
 
-def _ack_handler(app_state, session_ref: list, account_name: str):
+def _ack_handler(app_state, session_ref: list, account: dict):
     async def on_ack(msg) -> None:
         session = session_ref[0]
-        client_id = msg.ackedBy or msg.clientId or session.client_id or "unknown"
+        account_name = account["name"]
         try:
-            app_state.silence_store.verify_pin(client_id, msg.pin, app_state.config_store.get().settings.ack_pin)
-        except PinRateLimited:
+            app_state.silence_store.verify_secret(account_name, msg.account_secret, account["account_secret"])
+        except SecretRateLimited:
             await session.send_ack_result(msg.alertId, False, "rate_limited")
-        except PinRejected:
-            await session.send_ack_result(msg.alertId, False, "invalid_pin")
+        except SecretRejected:
+            await session.send_ack_result(msg.alertId, False, "invalid_secret")
         else:
             if msg.alertId not in {a["alertId"] for a in active_alerts(app_state, app_state.config_store.get())}:
                 await session.send_ack_result(msg.alertId, False, "unknown_alert")
@@ -123,7 +123,7 @@ async def ws_thin_inventory(websocket: WebSocket) -> None:
         return _ordered(body, THIN_WS_SNAPSHOT_KEY_ORDER)
 
     session = WsSession(send_json=websocket.send_json, ack_limiter=ack_limiter, build_snapshot=_build_snapshot)
-    session.on_ack = _ack_handler(app_state, [session], ws_session.account["name"])
+    session.on_ack = _ack_handler(app_state, [session], ws_session.account)
     estate_loop.register(session)
 
     try:
@@ -188,7 +188,7 @@ async def ws_machine(websocket: WebSocket, machine_id: int) -> None:
         return _ordered(body, MACHINE_SNAPSHOT_KEY_ORDER)
 
     session = WsSession(send_json=websocket.send_json, ack_limiter=ack_limiter, build_snapshot=_build_snapshot)
-    session.on_ack = _ack_handler(websocket.app.state, [session], ws_session.account["name"])
+    session.on_ack = _ack_handler(websocket.app.state, [session], ws_session.account)
     previous_active_services = list(state.active_services)
 
     async def _pusher() -> None:

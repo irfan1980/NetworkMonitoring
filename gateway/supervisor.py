@@ -4,17 +4,22 @@
 Keeps the public gateway in the foreground and the relay running in the background as a restarted child.
 Each has its own virtualenv under SB_HOME, rebuilt only when its requirements.txt (or the Python minor version) changes.
 
-    python3 /home/site/wwwroot/gateway/supervisor.py
+    python3 /home/tj-network-monitor/deployed/gateway/supervisor.py
 
 Environment (all optional):
-  SB_SITE_ROOT     deployed code root                 default /home/site/wwwroot
-  SB_HOME          persistent data root               default /home/relay
+  SB_HOME          install root                       default /home/tj-network-monitor
+  SB_SITE_ROOT     deployed package (dashboard/ gateway/ relay/ scripts/)  default $SB_HOME/deployed
   RELAY_CONFIG     relay config file                  default $SB_HOME/config/relay_config.json
                    (when missing the relay starts on its blank fallback config and switches by itself once the file is valid)
   RELAY_UPSTREAM   host:port the relay listens on     default 127.0.0.1:8085 (must match settings.port)
   SB_RELAY_STOP_SECONDS  grace for the relay on stop  default 8
+  SB_ALLOW_NEW_STATE=1   allow the relay to start (and create) a new $SB_HOME/config/relay_state.db; without it a missing
+                   database keeps the relay down (gateway and dashboard keep running) and it is retried with backoff
+  RELAY_SCRIPTS_CONFIG_DIR  folder of the scripts' .env.<env> files  default $SB_HOME/config/scripts (an inherited value wins)
 
-Logs under $SB_HOME/logs are size-bounded: supervisor.log, gateway.log and relay-console.log each rotate at 5 MB
+Persistent data (config, relay_state.db, scheduler/, backups/, logs/, local_runs/) lives in $SB_HOME/config, apart from the deployed package.
+
+Logs under $SB_HOME/config/logs are size-bounded: supervisor.log, gateway.log and relay-console.log each rotate at 5 MB
 and keep 3 older copies. (The relay's own daily <date>_*_log.log files are written by the relay, not rotated here.)
 """
 from __future__ import annotations
@@ -45,14 +50,16 @@ def venv_python(venv: Path) -> Path:
 class Config:
     def __init__(self, env=None):
         env = os.environ if env is None else env
-        self.site_root = Path(env.get("SB_SITE_ROOT", "/home/site/wwwroot"))
-        self.home = Path(env.get("SB_HOME", "/home/relay"))
+        self.home = Path(env.get("SB_HOME", "/home/tj-network-monitor"))
+        self.site_root = Path(env.get("SB_SITE_ROOT") or self.home / "deployed")
         self.relay_dir = self.site_root / "relay"
         self.gateway_dir = self.site_root / "gateway"
         self.static_dir = self.site_root / "dashboard"
         self.relay_config = Path(env.get("RELAY_CONFIG") or self.home / "config" / "relay_config.json")
-        self.state_dir = self.home / "state"
-        self.log_dir = self.home / "logs"
+        self.state_dir = self.home / "config"
+        self.log_dir = self.state_dir / "logs"
+        self.scripts_config_dir = self.state_dir / "scripts"
+        self.allow_new_state = env.get("SB_ALLOW_NEW_STATE") == "1"
         self.relay_venv = self.home / "venv-relay"
         self.gateway_venv = self.home / "venv-gateway"
         self.upstream = env.get("RELAY_UPSTREAM", "127.0.0.1:8085")
@@ -164,6 +171,7 @@ class Supervisor:
 
     def relay_env(self) -> dict:
         env = dict(os.environ)
+        env.setdefault("RELAY_SCRIPTS_CONFIG_DIR", str(self.cfg.scripts_config_dir))
         env.update(RELAY_CONFIG=str(self.cfg.relay_config), RELAY_STATE_DIR=str(self.cfg.state_dir),
                    RELAY_LOG_DIR=str(self.cfg.log_dir), PYTHONUNBUFFERED="1", PYTHONUTF8="1")
         return env
@@ -176,7 +184,15 @@ class Supervisor:
     def relay_loop(self) -> None:
         cfg = self.cfg
         backoff = cfg.min_backoff
+        db = cfg.state_dir / "relay_state.db"
         while not self.stop.is_set():
+            if not db.is_file() and not cfg.allow_new_state:
+                log.error("relay NOT started: state database %s is missing. Put the file there, point SB_HOME at the right "
+                          "install root, or set SB_ALLOW_NEW_STATE=1 to start with a new empty one. Retrying in %.0fs",
+                          db, backoff)
+                self.stop.wait(backoff)
+                backoff = min(backoff * 2, cfg.max_backoff)
+                continue
             if not self._prepare_relay():
                 log.error("relay dependencies are not ready, retrying in %.0fs", backoff)
                 self.stop.wait(backoff)

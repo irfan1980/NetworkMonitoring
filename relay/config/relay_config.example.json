@@ -3,10 +3,10 @@
     "bind_host": "127.0.0.1",
     "port": 8085,
     "auth": {},
-    "ack_pin": "REPLACE_ME_ACK_PIN",
     "push": {
       "enabled": false
-    }
+    },
+    "state_backup": { "enabled": true, "retention_days": 30 }
   },
   "alerts": {},
   "service_busses": [],

@@ -25,7 +25,7 @@ def seed(folder: Path, days_old: int, kinds=("info", "error")) -> list[Path]:
 
 
 def test_setting_defaults_to_30_and_is_validated():
-    base = {"auth": {}, "ack_pin": "1"}
+    base = {"auth": {}}
     assert Settings(**base).log_retention_days == 30
     assert Settings(**base, log_retention_days=7).log_retention_days == 7
     for bad in (0, -1, 4000):

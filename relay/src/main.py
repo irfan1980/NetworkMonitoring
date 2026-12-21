@@ -21,7 +21,7 @@ from _http.pipeline_errors import router as pipeline_errors_router
 from _http.downtime import router as downtime_router
 from _http.origin_guard import OriginGuardMiddleware
 from _http.push import router as push_router
-from _http.schedules import PinGateError, pin_error_handler, router as schedules_router
+from _http.schedules import SecretGateError, secret_error_handler, router as schedules_router
 from _http.auth import protected as auth_protected_router
 from _http.auth import router as auth_login_router
 from _lib.auth import require_session
@@ -71,7 +71,7 @@ def create_app(
     app = FastAPI(title="Service Bus Relay", lifespan=_lifespan)
     app.state.config_store = config_store
     app.state.fallback_config = fallback_config
-    app.add_exception_handler(PinGateError, pin_error_handler)
+    app.add_exception_handler(SecretGateError, secret_error_handler)
     app.add_middleware(OriginGuardMiddleware)
 
     app.state.poll_stats = PollStats(window_samples=config.settings.poll_stats_window_samples)

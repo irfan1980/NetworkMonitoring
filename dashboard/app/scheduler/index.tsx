@@ -28,10 +28,10 @@ export default function SchedulerScreen() {
 
   const all = useMemo(() => Object.values(schedules), [schedules]);
   const visible = useMemo(
-    () => sortSchedules(machineFilter == null ? all : all.filter((s) => s.machine_id === machineFilter)),
+    () => sortSchedules(machineFilter == null ? all : all.filter((s) => (s.machine_id ?? -1) === machineFilter)),
     [all, machineFilter]
   );
-  const filterMachineIds = useMemo(() => [...new Set(all.map((s) => s.machine_id))].sort((a, b) => a - b), [all]);
+  const filterMachineIds = useMemo(() => [...new Set(all.map((s) => s.machine_id ?? -1))].sort((a, b) => a - b), [all]);
   const anySchedulerMachine = useMemo(() => Object.values(machines).some((m) => m.machine_scheduler), [machines]);
 
   return (
@@ -48,7 +48,7 @@ export default function SchedulerScreen() {
         <View style={styles.filters}>
           <Chip label="All machines" active={machineFilter == null} onPress={() => setMachineFilter(null)} />
           {filterMachineIds.map((id) => (
-            <Chip key={id} label={machineName(machines, id)} active={machineFilter === id} onPress={() => setMachineFilter(id)} />
+            <Chip key={id} label={machineName(machines, id === -1 ? null : id)} active={machineFilter === id} onPress={() => setMachineFilter(id)} />
           ))}
         </View>
       ) : null}

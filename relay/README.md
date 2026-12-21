@@ -4,7 +4,7 @@ Single Python process (FastAPI + uvicorn) that polls the databases and Service B
 file, computes health, pairs and alerts, and serves the dashboard's data over one port (default 8085): a WebSocket
 estate feed, per-machine feeds, and a small HTTP API. Read-only against the databases and buses. It also runs the
 central scheduler: it keeps the clock for schedules defined in the dashboard and triggers scripts on machines with
-`machine_scheduler` on, through each machine's scheduler endpoint (`docs/scheduler/_index.md`). It does not serve the
+`machine_scheduler` on, through each machine's scheduler endpoint (`docs/scheduler/_index.md`), or on the relay host itself for `target: "local"` schedules (`docs/scheduler/local-scripts.md`; env `RELAY_SCRIPTS_ROOT`, `RELAY_SCRIPTS_PYTHON`, `RELAY_SCRIPTS_CONFIG_DIR`). It does not serve the
 dashboard's web build (`dashboard/dist`); host that separately.
 
 Reference docs: `docs/relay/architecture/_index.md` (modules, one tick), `docs/scheduler/` (scheduler), `docs/relay/config-reference.md` (config keys),
@@ -40,10 +40,11 @@ python run.py -h         # help; any other argument exits 2
 ```
 
 Logs always go to files; `--no-log` only silences the console (and replaces it with the status line). Every log line, including the machine child processes' and uvicorn's, goes to files in
-`relay/logs/` (or `RELAY_LOG_DIR`), one pair per local date:
+`relay/logs/` (or `RELAY_LOG_DIR`), one set per local date:
 
 - `<YYYY-MM-DD>_info_log.log`: INFO and above
 - `<YYYY-MM-DD>_error_log.log`: WARNING and above
+- `<YYYY-MM-DD>_schedule_log.log`: everything from the `relay.scheduler` logger tree (run start/end/kill/timeout/skipped, scheduled and test, local and remote; these lines also stay in the info/error logs) plus each finished run's script output, delimited `run <id> stdout begin` ... `run <id> stdout end` (local: the last 200 KB of the `.out`/`.err` files with a `... truncated` note; remote: the tails the executor returned). Output goes to this file only.
 
 A new pair starts at local midnight. Daily files dated more than `settings.log_retention_days` (30) days ago are deleted at startup and at each rollover; only exact `<YYYY-MM-DD>_info_log.log` / `_error_log.log` names qualify (never today's, never `supervisor.log`, `gateway.log`, `relay-console.log` or their rotated copies), and a failed delete only logs a warning. Anything a library prints to stdout/stderr is captured too (as INFO / WARNING).
 
@@ -73,7 +74,6 @@ tick (UTC). On a console that cannot show `·` or `…` they become ` | ` and `.
   "settings": {
     "bind_host": "127.0.0.1", "port": 8085,
     "auth": {},
-    "ack_pin": "<required: PIN for acknowledgements and schedule writes>",
     "push": {"enabled": false, "service_account_file": "<absolute path to the Firebase key>"},
     "ws_allowed_origins": ["https://dashboard.example.com"],
     "state_backup": {"enabled": true, "retention_days": 30},
@@ -180,7 +180,7 @@ folder; see `docs/relay/state-database.md` for the network-storage risks.
 ## Accounts (`user_accounts`)
 
 Accounts are rows in the state database, not a file. The relay reads the tables on every login and push tick, so an
-account added or removed with `sqlite3` applies on the next request with no restart.
+account added, changed or removed with `state_db.py account` applies on the next request with no restart.
 
 | Table | Written by | Columns |
 |---|---|---|
@@ -192,21 +192,27 @@ account added or removed with `sqlite3` applies on the next request with no rest
 default 5). `account_secret` is unique; `name` need not be. Removing a row also deletes its devices and push window; its existing sessions
 stop working on their next request (401). Changing a secret does the same to its old sessions.
 
-The database is `relay_state.db` in the state folder (`/home/relay/state/relay_state.db` on the server). It exists only once the
+The database is `relay_state.db` in the state folder (`/home/tj-network-monitor/config/relay_state.db` on the server). It exists only once the
 relay has run on a real config (the fallback uses a throwaway folder), so first drop `relay_config.json`, then add accounts. A login attempt
 before the account exists fails with 401 and counts toward the login lockout (5 wrong secrets in a minute lock that address out for a minute).
 
 ```
-DB=/home/relay/state/relay_state.db
-# add (secret, name, min_severity); min_severity optional
-sqlite3 -cmd ".timeout 10000" $DB "INSERT INTO user_accounts VALUES ('abc123xyz', 'Tabish', 5);"
-sqlite3 -cmd ".timeout 10000" $DB "INSERT INTO user_accounts (account_secret, name) VALUES ('other-secret', 'Ops');"
-# list without secrets
-sqlite3 -header -column $DB "SELECT name, min_severity, (SELECT COUNT(*) FROM account_devices d WHERE d.account_secret = u.account_secret) AS devices FROM user_accounts u;"
-# change severity / remove
-sqlite3 -cmd ".timeout 10000" $DB "UPDATE user_accounts SET min_severity = 3 WHERE name = 'Ops';"
-sqlite3 -cmd ".timeout 10000" $DB "DELETE FROM user_accounts WHERE name = 'Ops';"
+# server (SSH); the secret is typed at a hidden prompt, never given as an argument
+export RELAY_STATE_DIR=/home/tj-network-monitor/config
+TOOL="/home/tj-network-monitor/venv-relay/bin/python /home/tj-network-monitor/deployed/relay/state_db.py"
+$TOOL account list                       # name, min_severity, devices (secrets never shown; duplicate names are flagged)
+$TOOL account add Example --severity 5
+$TOOL account set-severity Example 3
+$TOOL account set-secret Example         # devices and push window stay; its old sessions stop working
+$TOOL account remove Example             # shows what goes, asks to confirm; --yes skips the question
+
+# local Windows (PowerShell, from the relay folder, relay venv active)
+$env:RELAY_STATE_DIR = "state"; python state_db.py account list
 ```
+
+Scripted: `printf '%s\n' "$SECRET" | $TOOL account add Example` reads one line from stdin when it is not a terminal.
+The tool refuses to run when `relay_state.db` is missing (it names the path it looked at) or has a different schema version than
+the tool, and never creates or migrates the database. A name that matches no account or several accounts changes nothing and exits non-zero.
 
 An old `push_accounts.json` is imported once on the first start with this release (into an empty `user_accounts`, including its
 push tokens and push windows) and then ignored; `settings.push.accounts_file` only tells the importer where that file is.
@@ -221,8 +227,8 @@ query parameters, compared in constant time (`_lib/auth.py`). Every route except
 
 A rejected HTTP request gets `401 {"detail":"invalid_client"}` and one WARNING on the `relay.auth` logger naming the
 cause (`missing credentials`, `unknown client id`, `secret mismatch`), where the credentials came from (`header`,
-`query`, `none`), the client id, path and client IP; never the secret. A wrong PIN on a PIN-gated route is a different
-401, `{"detail":"invalid_pin"}`; only wrong PINs count toward the `pin_rate_limit_*` lockout (`429 rate_limited`).
+`query`, `none`), the client id, path and client IP; never the secret. A wrong account secret on a secret-gated route is a different
+401, `{"detail":"invalid_secret"}`; only wrong secrets count toward the `pin_rate_limit_*` lockout (`429 rate_limited`).
 
 WS close codes (`_ws/close_codes.py`): `4401` auth failed, `4403` origin forbidden, `4404` unknown `machine_id`,
 `4410` machine offline, `1012` relay restarting.
@@ -238,15 +244,15 @@ WS close codes (`_ws/close_codes.py`): `4401` auth failed, `4403` origin forbidd
 | `GET /api/buses` | Service Bus status |
 | `GET /api/pairs/{from_id}/{to_id}/entities`, `GET /api/servers/{id}/entities`, `GET /api/platforms/{id}/entities` | Entity drill-down |
 | `GET /api/pipelines/{ref}/errors` | Pipeline error rows; `ref` = `<serverId>:<pipelineNo>` or an unambiguous bare number (409 `ambiguous_pipeline` lists candidates; 503 when the owning server is unreachable) |
-| `POST /ops/silence`, `GET /ops/silences`, `DELETE /ops/silence/{id}` | Silences; create and delete need `ack_pin`, rate-limited by `pin_rate_limit_*` |
+| `POST /ops/silence`, `GET /ops/silences`, `DELETE /ops/silence/{id}` | Silences; create and delete need the caller's own account secret (`X-Account-Secret`), rate-limited by `pin_rate_limit_*` |
 | `POST /config/reload` | Force config reload |
 | `GET /api/schedules`, `GET /api/schedules/{id}`, `GET /api/schedules/{id}/runs`, `POST /api/schedules/preview` | Schedules, run history, next-5 preview |
-| `POST/PUT/DELETE /api/schedules[/{id}]`, `.../enable`, `.../disable`, `.../run`, `.../stop`, `POST /api/schedules/check-script` | Schedule writes, Test run, Stop run; all need `ack_pin` |
+| `POST/PUT/DELETE /api/schedules[/{id}]`, `.../enable`, `.../disable`, `.../run`, `.../stop`, `POST /api/schedules/check-script` | Schedule writes, Test run, Stop run; all need the caller's own account secret (`X-Account-Secret`) |
 | `GET/POST /api/downtime`, `PUT/DELETE /api/downtime/{id}` | Recurring push-downtime windows per machine or service (all accounts); 400 on bad input, 404 unknown id |
 | `GET/PUT /api/push/window` | The session account's own push hours (`{"window": null}` clears) |
 | `POST /api/push/register`, `/unregister`, `/mute`, `/unmute`, `GET /api/push/status`, `/mutes` | Push device registration and per-alert stop |
 
-Acknowledgement is shared: a WS `ack` (PIN checked) on an active alert is stored in the state database (`push/acks` doc), sets `acknowledged`, `acknowledged_by`, `acknowledged_at` on the alert for every client, is broadcast as a snapshot, and moves push to the 30 min cadence. All `/api` routes need the session bearer token. Push behaviour (repeat cadence, downtime, account windows, tones) is in
+Acknowledgement is shared: a WS `ack` (account secret checked, field `account_secret`) on an active alert is stored in the state database (`push/acks` doc), sets `acknowledged`, `acknowledged_by`, `acknowledged_at` on the alert for every client, is broadcast as a snapshot, and moves push to the 30 min cadence. All `/api` routes need the session bearer token. Push behaviour (repeat cadence, downtime, account windows, tones) is in
 `docs/relay/push-notifications.md`. `settings.push.repeat_minutes_unacknowledged` (15) and `repeat_minutes_acknowledged`
 (30) replace the `alert_repeat_*` / `alert_escalate_after_repeats` settings for push. `tzdata` is a requirement (Windows has no IANA database).
 
@@ -306,7 +312,7 @@ src/_machines/      liveness loop, supervisor, node probes
 src/_state/         SQLite state database, migrations, one-time import of the old state files
 src/_ws/            router, estate payload, diffs, machine scope
 src/_http/          REST routers
-src/_ops/           silences, shared PIN check
+src/_ops/           silences, account-secret check
 src/_scheduler/     schedules store, UTC triggers, SchedulerLoop, run log, endpoint client, health probe
 src/topology/       nodes and edges
 src/_fixtures/      live-lab scenario toolkit

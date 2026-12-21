@@ -4,18 +4,18 @@ import { RelayUnauthorizedError } from '../api/relayHttp';
 import { ScheduleApiError } from '../services/schedules';
 
 interface Pending {
-  action: (pin: string) => Promise<unknown>;
+  action: (secret: string) => Promise<unknown>;
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
   subtitle?: string;
 }
 
 export interface PinSession {
-  run: <T>(action: (pin: string) => Promise<T>, subtitle?: string) => Promise<T | undefined>;
+  run: <T>(action: (secret: string) => Promise<T>, subtitle?: string) => Promise<T | undefined>;
   modal: React.ReactNode;
 }
 
-// The PIN is held in a ref for this host's lifetime only; it is never stored anywhere.
+// The account secret is held in a ref for this host's lifetime only; it is never stored anywhere.
 export function usePinSession(): PinSession {
   const pinRef = useRef<string | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -37,21 +37,21 @@ export function usePinSession(): PinSession {
   }, []);
 
   const attempt = useCallback(
-    async (p: Pending, pin: string): Promise<boolean> => {
+    async (p: Pending, secret: string): Promise<boolean> => {
       try {
-        const value = await p.action(pin);
-        pinRef.current = pin;
+        const value = await p.action(secret);
+        pinRef.current = secret;
         p.resolve(value);
         return true;
       } catch (e) {
-        if (e instanceof ScheduleApiError && e.status === 401 && e.code === 'invalid_pin') {
+        if (e instanceof ScheduleApiError && e.status === 401 && e.code === 'invalid_secret') {
           pinRef.current = null;
-          prompt(p, 'Wrong PIN. Try again.');
+          prompt(p, 'Wrong account secret');
           return false;
         }
         if (e instanceof ScheduleApiError && e.status === 429) {
           pinRef.current = null;
-          prompt(p, 'Too many attempts, wait a bit and try again.');
+          prompt(p, 'Too many attempts, try again later');
           return false;
         }
         if (e instanceof RelayUnauthorizedError) {
@@ -83,8 +83,8 @@ export function usePinSession(): PinSession {
   const modal = (
     <PinPromptModal
       visible={!!pending}
-      title="Enter PIN"
-      subtitle={pending?.subtitle ?? 'Required for schedule changes and test runs.'}
+      title="Account secret"
+      subtitle={pending?.subtitle ?? 'Enter your account secret (the one you sign in with). Required for schedule changes and test runs.'}
       errorText={error}
       resetKey={resetKey}
       busy={busy}
@@ -93,11 +93,11 @@ export function usePinSession(): PinSession {
         setPending(null);
         setError(null);
       }}
-      onSubmit={async (pin) => {
+      onSubmit={async (secret) => {
         if (!pending || submittingRef.current) return;
         submittingRef.current = true;
         setBusy(true);
-        const done = await attempt(pending, pin);
+        const done = await attempt(pending, secret);
         submittingRef.current = false;
         setBusy(false);
         if (done) {

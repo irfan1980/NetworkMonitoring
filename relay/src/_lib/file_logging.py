@@ -15,9 +15,13 @@ from _lib.log_redact import RedactWsSecretFilter
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 INFO_KIND = "info"
 ERROR_KIND = "error"
+SCHEDULE_KIND = "schedule"
+SCHEDULER_LOGGER = "relay.scheduler"
+# run output is bulky: schedule log only, never the info/error logs
+OUTPUT_LOGGER = "relay.scheduler.output"
 
 
-DAILY_LOG_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})_(?:info|error)_log\.log$")
+DAILY_LOG_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})_(?:info|error|schedule)_log\.log$")
 DEFAULT_RETENTION_DAYS = 30
 retention_logger = logging.getLogger("relay.logs")
 
@@ -102,6 +106,28 @@ class DatedFileHandler(logging.Handler):
         super().close()
 
 
+class PicklableQueueHandler(logging.handlers.QueueHandler):
+    """websockets (via uvicorn) logs with extra={"websocket": <protocol>}; that object holds an RLock, so the queue feeder
+    thread failed to pickle the record and the line was dropped with a traceback on stderr. Keep only plain extras."""
+
+    def prepare(self, record: logging.LogRecord) -> logging.LogRecord:
+        record = super().prepare(record)
+        for key, value in list(record.__dict__.items()):
+            if not isinstance(value, (str, int, float, bool, type(None))):
+                record.__dict__[key] = repr(value)
+        return record
+
+
+class _NameFilter(logging.Filter):
+    def __init__(self, prefix: str, include: bool):
+        super().__init__()
+        self._prefix, self._include = prefix, include
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        hit = record.name == self._prefix or record.name.startswith(self._prefix + ".")
+        return hit if self._include else not hit
+
+
 class FileLogging:
     def __init__(self, log_dir: Path | str, clock: Callable[[], datetime] = datetime.now):
         self.log_dir = Path(log_dir)
@@ -111,9 +137,14 @@ class FileLogging:
         self._retention_days: Callable[[], int] = lambda: DEFAULT_RETENTION_DAYS
         self.info = DatedFileHandler(self.log_dir, INFO_KIND, logging.INFO, clock, self._prune)
         self.error = DatedFileHandler(self.log_dir, ERROR_KIND, logging.WARNING, clock)
+        self.schedule = DatedFileHandler(self.log_dir, SCHEDULE_KIND, logging.INFO, clock)
+        self.schedule.addFilter(_NameFilter(SCHEDULER_LOGGER, True))
         for handler in (self.info, self.error):
+            handler.addFilter(_NameFilter(OUTPUT_LOGGER, False))
+        for handler in (self.info, self.error, self.schedule):
             handler.addFilter(redact)
-        self._listener = logging.handlers.QueueListener(self.queue, self.info, self.error, respect_handler_level=True)
+        self._listener = logging.handlers.QueueListener(
+            self.queue, self.info, self.error, self.schedule, respect_handler_level=True)
         self._previous_root: list[logging.Handler] = []
 
     def set_retention_source(self, getter: Callable[[], int]) -> None:
@@ -138,7 +169,7 @@ class FileLogging:
         self._previous_root = list(root.handlers)
         for handler in self._previous_root:
             root.removeHandler(handler)
-        root.addHandler(logging.handlers.QueueHandler(self.queue))
+        root.addHandler(PicklableQueueHandler(self.queue))
         root.setLevel(logging.INFO)
         for noisy in ("httpx", "httpcore"):
             logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -152,6 +183,7 @@ class FileLogging:
             pass
         self.info.close()
         self.error.close()
+        self.schedule.close()
 
 
 def add_console_handler() -> None:
@@ -188,7 +220,7 @@ def configure_child_logging(log_queue) -> None:
     root = logging.getLogger()
     for handler in list(root.handlers):
         root.removeHandler(handler)
-    root.addHandler(logging.handlers.QueueHandler(log_queue))
+    root.addHandler(PicklableQueueHandler(log_queue))
     root.setLevel(logging.INFO)
     for noisy in ("httpx", "httpcore"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

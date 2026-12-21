@@ -42,6 +42,7 @@ def cfg(tmp_path):
     c.gateway_dir.mkdir(parents=True)
     c.relay_config.parent.mkdir(parents=True)
     c.relay_config.write_text("{}")
+    (c.state_dir / "relay_state.db").write_text("")
     c.min_backoff, c.max_backoff, c.healthy_after = 0.1, 0.4, 60
     c.relay_stop_seconds = 5
     return c
@@ -188,3 +189,69 @@ def test_child_logs_are_size_bounded_with_few_rotated_files(tmp_path):
     assert files == ["child.log", "child.log.1", "child.log.2"]
     assert all(p.stat().st_size <= 20_000 + 200 for p in out.parent.iterdir())
     assert "line 02999" in out.read_text()  # newest lines are kept
+
+
+def _stubs(tmp_path):
+    g = script(tmp_path, "g.py", GRACEFUL)
+    return [PY, str(g), str(tmp_path / "gw")], [PY, str(g), str(tmp_path / "r")], tmp_path / "r.started", tmp_path / "gw.started"
+
+
+def _sup(cfg, gw, relay):
+    return supervisor.Supervisor(cfg, gateway_cmd=gw, relay_cmd=relay, prepare_gateway=lambda: True, prepare_relay=lambda: True)
+
+
+def test_defaults_use_the_new_layout():
+    c = supervisor.Config({})
+    home = Path("/home/tj-network-monitor")
+    assert (c.home, c.site_root, c.state_dir, c.log_dir) == (home, home / "deployed", home / "config", home / "config" / "logs")
+    assert c.relay_config == home / "config" / "relay_config.json"
+    assert c.relay_venv == home / "venv-relay" and c.gateway_venv == home / "venv-gateway"
+
+
+def test_relay_not_started_while_database_is_missing(cfg, tmp_path, caplog):
+    (cfg.state_dir / "relay_state.db").unlink()
+    gw, relay, relay_started, gw_started = _stubs(tmp_path)
+    sup = _sup(cfg, gw, relay)
+    t, box = run_in_thread(sup)
+    assert wait_for(lambda: gw_started.exists())
+    assert wait_for(lambda: "relay_state.db is missing" in caplog.text)
+    time.sleep(0.5)
+    assert sup.relay_starts == 0 and not relay_started.exists() and not (cfg.state_dir / "relay_state.db").exists()
+    sup.request_stop()
+    t.join(15)
+    assert box["rc"] == 0
+
+
+def test_relay_starts_once_database_appears(cfg, tmp_path):
+    db = cfg.state_dir / "relay_state.db"
+    db.unlink()
+    gw, relay, relay_started, _ = _stubs(tmp_path)
+    sup = _sup(cfg, gw, relay)
+    t, box = run_in_thread(sup)
+    time.sleep(0.5)
+    assert sup.relay_starts == 0
+    db.write_text("")
+    assert wait_for(lambda: relay_started.exists())
+    sup.request_stop()
+    t.join(15)
+    assert box["rc"] == 0
+
+
+def test_allow_new_state_starts_relay_without_database(cfg, tmp_path):
+    (cfg.state_dir / "relay_state.db").unlink()
+    cfg.allow_new_state = True
+    gw, relay, relay_started, _ = _stubs(tmp_path)
+    sup = _sup(cfg, gw, relay)
+    t, box = run_in_thread(sup)
+    assert wait_for(lambda: relay_started.exists())
+    sup.request_stop()
+    t.join(15)
+    assert box["rc"] == 0
+    assert supervisor.Config({"SB_ALLOW_NEW_STATE": "1"}).allow_new_state and not supervisor.Config({}).allow_new_state
+
+
+def test_scripts_config_dir_is_passed_and_overridable(cfg, monkeypatch):
+    monkeypatch.delenv("RELAY_SCRIPTS_CONFIG_DIR", raising=False)
+    assert supervisor.Supervisor(cfg).relay_env()["RELAY_SCRIPTS_CONFIG_DIR"] == str(cfg.state_dir / "scripts")
+    monkeypatch.setenv("RELAY_SCRIPTS_CONFIG_DIR", "/elsewhere")
+    assert supervisor.Supervisor(cfg).relay_env()["RELAY_SCRIPTS_CONFIG_DIR"] == "/elsewhere"

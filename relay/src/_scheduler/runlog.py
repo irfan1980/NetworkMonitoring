@@ -14,7 +14,7 @@ from _state.database import Database
 logger = logging.getLogger("relay.scheduler.runlog")
 
 SUCCESS = "success"
-FAIL_OUTCOMES = frozenset({"failed", "timeout", "script_not_found", "lost"})
+FAIL_OUTCOMES = frozenset({"failed", "timeout", "script_not_found", "already_running", "lost"})
 UNCOUNTED_OUTCOMES = frozenset({"skipped_locked", "missed", "auth_rejected", "cancelled"})
 PURGE_BATCH = 100
 PURGE_PAUSE_SECONDS = 0.05
