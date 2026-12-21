@@ -138,7 +138,9 @@ async def test_metrics_are_populated_even_for_a_stale_discarded_generation():
 
 
 async def test_missing_object_ids_are_treated_as_unread_across_cycles():
-    dc = DownConfirm()
+    # a frozen clock: with the real one the streak is a few ms, 0.0 only where monotonic() ticks at 15.6 ms (Python 3.12 on Windows)
+    now = {"ms": 1000.0}
+    dc = DownConfirm(now_ms=lambda: now["ms"])
     poller = Poller(dc)
 
     specs_with_object = [PollSpec("db:1001", [("tcp", ok_stage())])]
@@ -152,6 +154,8 @@ async def test_missing_object_ids_are_treated_as_unread_across_cycles():
     assert "db:1001:tcp" in r2.confirmed
     assert r2.confirmed["db:1001:tcp"] == OK
     assert dc.unread_streak_ms("db:1001:tcp") == 0.0
+    now["ms"] += 250.0
+    assert dc.unread_streak_ms("db:1001:tcp") == 250.0
 
 
 async def test_a_stale_object_id_does_not_drift_out_of_observation_forever():
@@ -225,7 +229,6 @@ async def test_from_settings_reads_c6_fields_not_hardcoded_defaults():
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "per_server_timeout_ms": 111,
             "server_budget_ms": 222,
             "poll_hard_timeout_ms": 333,
@@ -246,7 +249,6 @@ async def test_from_settings_value_actually_reaches_the_stage_chain():
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "per_server_timeout_ms": 20,
             "server_budget_ms": 15000,
         }
@@ -266,7 +268,6 @@ async def test_from_settings_poll_hard_timeout_ms_actually_reaches_run_cycle_c2(
                 "web_client_id": "a", "web_client_secret": "b",
                 "app_client_id": "c", "app_client_secret": "d",
             },
-            "ack_pin": "1234",
             "poll_hard_timeout_ms": 20,
         }
     )

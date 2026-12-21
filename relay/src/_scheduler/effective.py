@@ -4,6 +4,8 @@ from typing import Optional
 
 from _scheduler.model import Schedule
 
+DEFAULT_TIMEOUT_S = 3600  # used when schedule, machine and default_timeout_minutes all give 0
+
 
 def resolve_controls(schedule: Schedule, settings, machine=None) -> tuple[dict, dict]:
     c = schedule.controls
@@ -24,6 +26,8 @@ def resolve_controls(schedule: Schedule, settings, machine=None) -> tuple[dict, 
         "run_if_missed": pick(c.run_if_missed, md.run_if_missed if md else None, settings.default_run_if_missed),
         "fail_threshold": pick(schedule.fail_threshold, md.fail_threshold if md else None, settings.default_fail_threshold),
     }
+    if not fields["timeout_s"][0]:
+        fields["timeout_s"] = (settings.default_timeout_minutes * 60 or DEFAULT_TIMEOUT_S, "default")
     return {k: v[0] for k, v in fields.items()}, {k: v[1] for k, v in fields.items()}
 
 

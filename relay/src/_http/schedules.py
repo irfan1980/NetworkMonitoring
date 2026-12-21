@@ -6,9 +6,10 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Requ
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from _ops.silence import PinRateLimited, PinRejected
+from _ops.silence import SecretRateLimited, SecretRejected
 from _scheduler.executor_client import EndpointAuthRejected, EndpointError
 from _scheduler.health_probe import AUTH_REJECTED_TEXT
+from _scheduler.local import env_file_path, local_config, resolve_script, script_config_path, script_problem
 from _scheduler.model import ScheduleInput, Trigger
 from _scheduler.triggers import is_reboot, preview, summarize
 from _scheduler.utc import iso
@@ -33,34 +34,30 @@ def _validation_error(code: str, exc: ValidationError) -> JSONResponse:
     return _err(422, code, prefix + first["message"], errors=errors)
 
 
-class PinGateError(Exception):
+class SecretGateError(Exception):
     def __init__(self, status: int, code: str, message: str):
         self.status, self.code, self.message = status, code, message
 
 
-def pin_error_handler(_request: Request, exc: PinGateError) -> JSONResponse:
+def secret_error_handler(_request: Request, exc: SecretGateError) -> JSONResponse:
     return JSONResponse(status_code=exc.status, content={"detail": exc.code, "error": exc.code, "message": exc.message})
 
 
-async def pin_gate(
+async def secret_gate(
     request: Request,
-    x_client_id: Optional[str] = Header(None),
-    x_ack_pin: Optional[str] = Header(None),
-    clientId: Optional[str] = None,
-    pin: Optional[str] = None,
+    x_account_secret: Optional[str] = Header(None),
+    account_secret: Optional[str] = None,
 ) -> None:
-    config = request.app.state.config_store.get()
-    session = getattr(request.state, "session", None)
-    client_id = session.account["name"] if session is not None else (x_client_id or clientId or "unknown")
+    account = request.state.session.account
     try:
-        request.app.state.silence_store.verify_pin(client_id, x_ack_pin or pin, config.settings.ack_pin)
-    except PinRateLimited as exc:
-        raise PinGateError(429, str(exc), "too many wrong PINs, try again later") from exc
-    except PinRejected as exc:
-        raise PinGateError(401, str(exc), "wrong PIN") from exc
+        request.app.state.silence_store.verify_secret(account["name"], x_account_secret or account_secret, account["account_secret"])
+    except SecretRateLimited as exc:
+        raise SecretGateError(429, str(exc), "too many wrong account secrets, try again later") from exc
+    except SecretRejected as exc:
+        raise SecretGateError(401, str(exc), "wrong account secret") from exc
 
 
-async def write_gate(request: Request, _pin: None = Depends(pin_gate)) -> None:
+async def write_gate(request: Request, _secret: None = Depends(secret_gate)) -> None:
     if not request.app.state.scheduler_loop.enabled:
         raise HTTPException(
             status_code=409,
@@ -84,9 +81,18 @@ def _check_machine(config, machine_id: int) -> Optional[JSONResponse]:
 
 def _check_refs(request: Request, data: ScheduleInput, self_id: Optional[int]) -> Optional[JSONResponse]:
     store = request.app.state.schedule_store
-    bad = _check_machine(request.app.state.config_store.get(), data.machine_id)
-    if bad is not None:
-        return bad
+    config = request.app.state.config_store.get()
+    if data.target == "local":
+        # an update that keeps the same script must still work while the file is missing
+        current = store.get(self_id) if self_id is not None else None
+        if current is None or current.target != "local" or current.script != data.script:
+            problem = script_problem(local_config(config.scheduler).root, data.script)
+            if problem:
+                return _err(422, "invalid_script", problem)
+    else:
+        bad = _check_machine(config, data.machine_id)
+        if bad is not None:
+            return bad
     trigger = data.trigger
     if trigger.kind == "event" and trigger.event == "after_schedule":
         target = trigger.after_schedule_id
@@ -138,6 +144,13 @@ async def preview_trigger(body: dict = Body(...)):
 @router.post("/api/schedules/check-script", dependencies=[Depends(write_gate)])
 async def check_script(request: Request, body: dict = Body(...)):
     machine_id, script = body.get("machine_id"), body.get("script")
+    if body.get("target") == "local":
+        if not isinstance(script, str) or not script.strip():
+            return _err(422, "invalid_request", "script (string) is required")
+        path, err = resolve_script(local_config(request.app.state.config_store.get().scheduler).root, script)
+        if err:
+            return {"exists": False, "is_file": False, "error": err}
+        return {"exists": path.exists(), "is_file": path.is_file(), "resolved": str(path)}
     if not isinstance(machine_id, int) or isinstance(machine_id, bool) or not isinstance(script, str) or not script.strip():
         return _err(422, "invalid_request", "machine_id (int) and script (string) are required")
     config = request.app.state.config_store.get()
@@ -151,6 +164,33 @@ async def check_script(request: Request, body: dict = Body(...)):
         return _err(502, "auth_rejected", AUTH_REJECTED_TEXT, detail=str(exc))
     except EndpointError as exc:
         return _err(502, "endpoint_unavailable", f"scheduler endpoint unreachable: {exc}")
+
+
+def _norm(path: str) -> str:
+    return path.strip().replace("\\", "/")
+
+
+@router.get("/api/schedules/local/scripts")
+async def list_local_scripts(request: Request, unscheduled_only: bool = Query(False)) -> dict:
+    cfg = local_config(request.app.state.config_store.get().scheduler)
+    root = cfg.root
+    users: dict[str, list[int]] = {}
+    for s in request.app.state.schedule_store.list():
+        if s.target == "local":
+            users.setdefault(_norm(s.script), []).append(s.id)
+    scripts = []
+    if cfg.enabled and root.is_dir():
+        for folder in sorted(root.iterdir()):
+            if not folder.is_dir() or folder.name[0] in "._" or folder.name.startswith("local-"):
+                continue
+            for f in sorted(folder.glob("*.py"), key=lambda f: (f.name != "run.py", f.name)):
+                rel = f"{folder.name}/{f.name}"
+                by = users.get(rel, [])
+                if unscheduled_only and by:
+                    continue
+                scripts.append({"path": rel, "has_config": script_config_path(cfg, f).is_file(), "scheduled_by": by})
+    env_files = {e: env_file_path(cfg, e).is_file() for e in ("test", "production")}
+    return {"enabled": cfg.enabled and root.is_dir(), "scripts": scripts, "env_files": env_files}
 
 
 @router.get("/api/schedules/{schedule_id}")
@@ -241,9 +281,10 @@ async def run_schedule(schedule_id: int, request: Request):
     schedule = state.schedule_store.get(schedule_id)
     if schedule is None:
         return _not_found(schedule_id)
-    bad = _check_machine(state.config_store.get(), schedule.machine_id)
-    if bad is not None:
-        return bad
+    if schedule.target == "remote":
+        bad = _check_machine(state.config_store.get(), schedule.machine_id)
+        if bad is not None:
+            return bad
     result = state.scheduler_loop.dispatch(schedule, "manual")
     content = {"run_id": result.run_id, "status": result.status}
     if result.reason:

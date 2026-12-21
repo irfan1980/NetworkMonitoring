@@ -4,6 +4,7 @@ import { withSessionToken } from '../api/relayHttp';
 import { useAuthStore } from '../stores/authStore';
 import fixtureSnapshot4 from '../fixtures/snapshot.json';
 import fixtureSnapshot3 from '../fixtures/snapshot.3.json';
+import { freshenTimestamps } from '../fixtures/freshen';
 import { FIXTURE_SERVICES, FIXTURE_SERVICE_ALERT, FIXTURE_SERVICE_PAIRS, FIXTURE_SERVICE_PIPELINES } from '../fixtures/services';
 import { FIXTURE_SCHEDULER_MACHINES, FIXTURE_SCHEDULES } from '../fixtures/schedules';
 import { useConnectionStore } from '../stores/connectionStore';
@@ -64,13 +65,13 @@ export function useRelaySocket() {
 
     if (FORCE_FIXTURE) {
       const fixtureSnapshot = FIXTURE_VARIANT === '3' ? fixtureSnapshot3 : fixtureSnapshot4;
-      applySnapshot(fixtureSnapshot as unknown as SnapshotMessage);
+      applySnapshot(freshenTimestamps(fixtureSnapshot) as unknown as SnapshotMessage);
       useConnectionStore.getState().setMachines(FIXTURE_SCHEDULER_MACHINES);
       useConnectionStore.getState().setSchedules(FIXTURE_SCHEDULES);
       if (FIXTURE_VARIANT === '4') {
         useConnectionStore.setState((st) => ({
           estateServices: FIXTURE_SERVICES,
-          activeAlerts: { ...st.activeAlerts, [FIXTURE_SERVICE_ALERT.alertId]: FIXTURE_SERVICE_ALERT },
+          activeAlerts: { ...st.activeAlerts, [FIXTURE_SERVICE_ALERT.alertId]: freshenTimestamps(FIXTURE_SERVICE_ALERT) },
         }));
         useConnectionStore.setState((st) => ({
           rootPairs: Object.fromEntries(FIXTURE_SERVICE_PAIRS.map((p) => [p.id, p])),
@@ -279,6 +280,11 @@ export function useRelaySocket() {
         useConnectionStore.setState({ rootAlerts: nextRoot });
         return;
       }
+
+      // sendAck prefers the root socket, so its reply arrives here (same handling as the per-machine path).
+      if (msg.type === 'ackResult') {
+        store.applyAckResult(msg as unknown as AckResultMessage);
+      }
     }
 
     function connectRoot() {
@@ -330,13 +336,13 @@ export function useRelaySocket() {
     for (const ws of allChildWsRef.current) ws.send(payload);
   }
 
-  function sendAck(alertId: string, pin: string) {
+  function sendAck(alertId: string, secret: string) {
     if (FORCE_FIXTURE) {
       useConnectionStore.getState().applyAck({ type: 'ack', alertId, ackedBy: device, ackedAt: new Date().toISOString() });
       return;
     }
-    const payload = JSON.stringify({ type: 'ack', alertId, ackedBy: device, pin });
-    // Every socket verifies the PIN and counts failures, so a single socket must receive it.
+    const payload = JSON.stringify({ type: 'ack', alertId, ackedBy: device, account_secret: secret });
+    // Every socket verifies the secret and counts failures, so a single socket must receive it.
     const root = rootWsRef.current;
     if (root && root.readyState === WebSocket.OPEN) {
       root.send(payload);

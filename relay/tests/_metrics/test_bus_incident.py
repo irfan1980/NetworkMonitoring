@@ -194,7 +194,6 @@ async def test_fix10_two_bus_independence_real_emulators(mysql_scenario):
     facts = mysql_scenario("FIX10")
     settings = Settings(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
     )
     bus1 = ServiceBusEntry(id=1, name="sb-1", health_url="http://localhost:5300/health", amqp_port=5672, topic="sync")
     bus2 = ServiceBusEntry(id=2, name="sb-2", health_url="http://localhost:5301/health", amqp_port=5673, topic="sync-2")
@@ -232,7 +231,6 @@ async def test_fix11_bus_down_stays_active_rule_even_once_receiver_also_down(mss
     facts = mssql_scenario("FIX11")
     settings = Settings(
         auth={"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-        ack_pin="1234",
     )
     bus2 = ServiceBusEntry(id=2, name="sb-2", health_url="http://localhost:5301/health", amqp_port=5673, topic="sync-2")
     driver2 = ServiceBusDriver(bus2, settings)
@@ -268,7 +266,6 @@ def _settings(**overrides):
             "web_client_id": "w", "web_client_secret": "w",
             "app_client_id": "a", "app_client_secret": "a",
         },
-        "ack_pin": "1234",
     }
     base.update(overrides)
     return Settings.model_validate(base)

@@ -11,7 +11,8 @@ else {
     if (typeof fw.config[k] !== 'string' || !fw.config[k]) problems.push(`${k} missing`);
   }
   const v = fw.vapidKey;
-  if (typeof v !== 'string' || !/^B[A-Za-z0-9_-]{85,87}$/.test(v.trim())) {
+  if (v === null || v === undefined || v === '') problems.push('vapidKey not set (add "vapidKey" to firebase/google-services-web.json or set EXPO_PUBLIC_FIREBASE_VAPID_KEY)');
+  else if (typeof v !== 'string' || !/^B[A-Za-z0-9_-]{85,87}$/.test(v.trim())) {
     problems.push(`vapidKey invalid (${typeof v}${typeof v === 'string' ? `, ${v.length} chars, starts "${v.charAt(0)}"` : ''})`);
   }
 }

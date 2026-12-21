@@ -168,7 +168,7 @@ export function AlertCard({ alert, onSilence, onAck, count = 1, alertIds, highli
       <PinPromptModal
         visible={pinVisible}
         subtitle={`Acknowledging marks this alert acknowledged for every account. ${ACK_NOTE}`}
-        errorText={ackError === 'invalid_pin' ? ackError : null}
+        errorText={ackError === 'invalid_secret' ? ackError : null}
         onCancel={() => {
           setPinVisible(false);
           clearAckError(alert.alertId);

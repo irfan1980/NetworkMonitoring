@@ -155,7 +155,7 @@ interface ConnectionStoreState {
   ackErrors: Record<string, AckResultMessage['error']>;
   wsActions: {
     sendSilence: (alertId: string) => void;
-    sendAck: (alertId: string, pin: string) => void;
+    sendAck: (alertId: string, secret: string) => void;
   } | null;
 
   setConnectionState: (s: ConnectionState) => void;

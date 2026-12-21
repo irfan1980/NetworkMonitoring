@@ -206,7 +206,7 @@ SESSION_BAD = [
 def test_session_rejection_is_logged_and_distinguishable(app, caplog, headers, cause, source):
     client = TestClient(app)
     with caplog.at_level(logging.WARNING, logger="relay.auth"):
-        resp = client.post("/api/schedules/1/run", headers={**headers, "X-Ack-Pin": "1234"})
+        resp = client.post("/api/schedules/1/run", headers={**headers, "X-Account-Secret": "test-secret"})
     assert resp.status_code == 401 and resp.json() == {"detail": "session_invalid"}
     assert f"session rejected: {cause} (token from {source})" in caplog.text
     assert "/api/schedules/1/run" in caplog.text and "client_ip=" in caplog.text
@@ -221,9 +221,9 @@ def test_query_token_source_is_reported(app, caplog):
 
 def test_pin_401_stays_distinct_from_client_401(app):
     client = TestClient(app)
-    resp = client.post("/api/schedules/1/run", headers={**AUTH, "X-Ack-Pin": "0000"})
+    resp = client.post("/api/schedules/1/run", headers={**AUTH, "X-Account-Secret": "0000"})
     assert resp.status_code == 401
-    assert resp.json() == {"detail": "invalid_pin", "error": "invalid_pin", "message": "wrong PIN"}
+    assert resp.json() == {"detail": "invalid_secret", "error": "invalid_secret", "message": "wrong account secret"}
 
 
 def test_correct_credentials_and_pin_are_stable_across_many_calls(app):

@@ -1,3 +1,5 @@
+import type { ScheduleEnv, ScheduleTarget } from '../types/relay';
+import type { LocalScript } from '../types/schedules';
 import type { AfterOn, EventKind, ScheduleControls, ScheduleDetail, ScheduleInput, Trigger, TriggerKind } from '../types/schedules';
 
 export type IntervalUnit = 'seconds' | 'minutes' | 'hours';
@@ -30,6 +32,8 @@ export interface ControlsForm {
 
 export interface ScheduleForm {
   name: string;
+  target: ScheduleTarget;
+  env: ScheduleEnv;
   machineId: number | null;
   script: string;
   args: string[];
@@ -61,6 +65,8 @@ export function defaultTriggerForm(): TriggerForm {
 export function defaultForm(machineId: number | null): ScheduleForm {
   return {
     name: '',
+    target: 'remote',
+    env: 'test',
     machineId,
     script: '',
     args: [],
@@ -110,6 +116,8 @@ export function formFromDetail(d: ScheduleDetail): ScheduleForm {
   const c = d.controls;
   return {
     name: d.name,
+    target: d.target === 'local' ? 'local' : 'remote',
+    env: d.env ?? 'test',
     machineId: d.machine_id,
     script: d.script,
     args: [...d.args],
@@ -176,7 +184,8 @@ export function buildTrigger(f: TriggerForm): Trigger | null {
 
 export function buildInput(f: ScheduleForm): ScheduleInput | null {
   const trigger = buildTrigger(f.trigger);
-  if (!trigger || f.machineId == null) return null;
+  const local = f.target === 'local';
+  if (!trigger || (!local && f.machineId == null)) return null;
   const c = f.controls;
   const controls: ScheduleControls = {
     timeout_s: numOrNull(c.timeout),
@@ -189,7 +198,9 @@ export function buildInput(f: ScheduleForm): ScheduleInput | null {
   };
   return {
     name: f.name.trim(),
-    machine_id: f.machineId,
+    target: f.target,
+    env: local ? f.env : null,
+    machine_id: local ? null : f.machineId,
     script: f.script.trim(),
     args: f.args.map((a) => a.trim()).filter((a) => a.length > 0),
     enabled: f.enabled,
@@ -203,4 +214,9 @@ export function fieldMessages(errors: { field: string; message: string }[], keys
   return errors
     .filter((e) => e.field.split(/[.\[\]]+/).some((seg) => keys.includes(seg)))
     .map((e) => e.message);
+}
+
+// Scripts offered by the picker: unscheduled ones, plus the one this schedule already owns.
+export function pickableScripts(scripts: LocalScript[], selfId?: number): LocalScript[] {
+  return scripts.filter((s) => s.scheduled_by.every((id) => id === selfId));
 }

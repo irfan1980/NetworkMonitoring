@@ -15,7 +15,7 @@ const useStyles = createThemedStyles(() => ({
   row: { flex: 1, flexDirection: 'row', minHeight: 0, overflow: 'hidden' },
   main: { flex: 1, minWidth: 0 },
   sidebarWrap: { paddingVertical: 16, paddingRight: 16, overflow: 'hidden' },
-  healthPillWrap: { position: 'absolute', top: 8, right: 8, zIndex: 5 },
+  healthPillWrap: { alignItems: 'flex-end', paddingTop: 8, paddingRight: 8 },
 }));
 
 interface Props {
@@ -43,6 +43,11 @@ export function AppContent({ children, overlay }: Props) {
           <IssuesSidebar status={status} onLongPressTitle={openDevPanel} />
         </View>
       ) : null}
+      {!isPhone && !showSidebar ? (
+        <View style={styles.healthPillWrap}>
+          <HealthPill status={status} onLongPress={openDevPanel} />
+        </View>
+      ) : null}
       <View style={styles.row}>
         <View style={styles.main}>{children}</View>
         {!isPhone && showSidebar ? (
@@ -51,11 +56,6 @@ export function AppContent({ children, overlay }: Props) {
           </View>
         ) : null}
       </View>
-      {!isPhone && !showSidebar ? (
-        <View style={styles.healthPillWrap}>
-          <HealthPill status={status} onLongPress={openDevPanel} />
-        </View>
-      ) : null}
       {source === 'mock' ? <DevPanel visible={devPanelVisible} onClose={() => setDevPanelVisible(false)} /> : null}
       {overlay}
     </View>

@@ -15,6 +15,7 @@ from _scheduler.effective import effective_controls
 from _scheduler.executor_client import EndpointAuthRejected, EndpointError, EndpointUnavailable, ExecutorClient
 from _scheduler.health_probe import AUTH_REJECTED_TEXT, FORBIDDEN_IP_TEXT, HealthProbeLoop
 from _scheduler.inflight import ActiveRun, InflightStore
+from _scheduler.local import LocalExecutor, local_config
 from _scheduler.lock import InstanceLock
 from _scheduler.model import Schedule
 from _scheduler.runlog import FAIL_OUTCOMES, SUCCESS, UNCOUNTED_OUTCOMES, RunLog
@@ -23,6 +24,7 @@ from _scheduler.triggers import is_reboot, next_fire
 from _scheduler.utc import iso, now_utc, parse_iso
 
 logger = logging.getLogger("relay.scheduler")
+output_logger = logging.getLogger("relay.scheduler.output")
 
 RELAY_START_GRACE_SECONDS = 60
 TIMEOUT_GUARD_SECONDS = 600
@@ -32,9 +34,11 @@ ABANDONED_TEXT = (
     "its per-script lock stays until it ends, so a later run may be skipped_locked)"
 )
 CHECK_TIMEOUT_SECONDS = 2.0
+NO_RETRY_OUTCOMES = frozenset({"script_not_found", "already_running"})
 NOT_STARTED_OUTCOMES = frozenset({"missed", "skipped_locked"})
 MAX_POLL_BACKOFF_SECONDS = 30
 LAST_TICK_SAVE_SECONDS = 15
+PURGE_INTERVAL_SECONDS = 24 * 3600
 
 
 @dataclass
@@ -53,7 +57,7 @@ class Attempt:
 @dataclass
 class Dispatched:
     run_id: str
-    status: str  # started | skipped_locked | missed
+    status: str  # started | skipped_locked | already_running | missed
     reason: Optional[str] = None
 
 
@@ -71,12 +75,14 @@ class SchedulerLoop:
         state_dir: Path | str,
         on_change: Optional[Callable[[], None]] = None,
         clock: Callable[[], datetime] = now_utc,
+        local: Optional[LocalExecutor] = None,
     ):
         self._config_store = config_store
         self._registry = registry
         self._store = store
         self._runlog = runlog
         self._client = client
+        self._local = local or LocalExecutor(lambda: local_config(config_store.get().scheduler), state_dir)
         self._health = health
         self._incidents = schedule_incidents
         self._on_change = on_change
@@ -92,6 +98,8 @@ class SchedulerLoop:
         self._started_at: Optional[datetime] = None
         self._last_tick_saved = 0.0
         self._running = False
+        self._next_purge = 0.0
+        self._purge_tasks: set = set()
 
     @property
     def _settings(self):
@@ -114,10 +122,10 @@ class SchedulerLoop:
 
     async def _stop_run(self, active: ActiveRun) -> str:
         active.cancelling = True
-        machine = next((m for m in self._config_store.get().machines if m.machine_id == active.machine_id), None)
+        machine, client = self._target(active.machine_id)
         if active.phase == "running" and machine is not None:
             try:
-                await self._client.kill(machine, active.endpoint_run_id())
+                await client.kill(machine, active.endpoint_run_id())
                 return "stopping"
             except EndpointError as exc:
                 logger.warning("stop of run %s: endpoint unreachable (%s); abandoning it", active.run_id, exc)
@@ -175,11 +183,29 @@ class SchedulerLoop:
         self._activate()
         return True
 
+    def _purge_history(self) -> None:
+        try:
+            removed = self._runlog.purge_expired(self._settings.log_max_age_days, protected_run_ids=list(self.active))
+            if removed:
+                logger.info("run history: deleted %d run(s) older than %d days", removed, self._settings.log_max_age_days)
+            self._local.purge()
+        except Exception as exc:
+            logger.warning("run history cleanup failed (will retry tomorrow): %s", exc)
+
+    def _maybe_purge(self) -> None:
+        if not self.enabled or time.monotonic() < self._next_purge:
+            return
+        self._next_purge = time.monotonic() + PURGE_INTERVAL_SECONDS
+        task = asyncio.get_running_loop().run_in_executor(None, self._purge_history)
+        self._purge_tasks.add(task)
+        task.add_done_callback(self._purge_tasks.discard)
+
     async def run_forever(self) -> None:
         self._running = True
         self.start()
         while self._running:
             try:
+                self._maybe_purge()
                 await self.tick()
             except Exception:
                 logger.exception("scheduler tick failed")
@@ -252,7 +278,7 @@ class SchedulerLoop:
                 self._pending_start.discard(schedule_id)
                 continue
             runtime = self._registry.get(schedule.machine_id)
-            online = runtime is not None and runtime.status == "online"
+            online = schedule.machine_id is None or (runtime is not None and runtime.status == "online")
             waited = (now - self._started_at).total_seconds() if self._started_at else 0
             if online or waited >= RELAY_START_GRACE_SECONDS:
                 self._pending_start.discard(schedule_id)
@@ -284,7 +310,15 @@ class SchedulerLoop:
     def _machine_of(self, schedule: Schedule):
         return next((m for m in self._config_store.get().machines if m.machine_id == schedule.machine_id), None)
 
+    def _target(self, machine_id: Optional[int]):
+        if machine_id is None:
+            return LOCAL_MACHINE, self._local
+        machine = next((m for m in self._config_store.get().machines if m.machine_id == machine_id), None)
+        return machine, self._client
+
     def _unavailable_reason(self, schedule: Schedule) -> Optional[str]:
+        if schedule.machine_id is None:
+            return self._local.unavailable(schedule.script, schedule.env)
         config = self._config_store.get()
         machine = next((m for m in config.machines if m.machine_id == schedule.machine_id), None)
         if machine is None:
@@ -304,20 +338,23 @@ class SchedulerLoop:
     def dispatch(self, schedule: Schedule, trigger: str) -> Dispatched:
         reason = self._unavailable_reason(schedule)
         if reason is not None:
-            run_id = self._record_instant(schedule, trigger, "missed", reason)
-            return Dispatched(run_id, "missed", reason)
+            # local reasons are configuration faults that never fix themselves: count them, unlike an offline machine
+            outcome = "script_not_found" if schedule.target == "local" else "missed"
+            run_id = self._record_instant(schedule, trigger, outcome, reason)
+            return Dispatched(run_id, outcome, reason)
 
         if schedule.controls.no_overlap and self.is_running(schedule.id):
             reason = "previous run of this schedule is still running"
-            run_id = self._record_instant(schedule, trigger, "skipped_locked", reason)
-            return Dispatched(run_id, "skipped_locked", reason)
+            outcome = "already_running" if schedule.target == "local" else "skipped_locked"  # local overlap counts and alerts
+            run_id = self._record_instant(schedule, trigger, outcome, reason)
+            return Dispatched(run_id, outcome, reason)
 
         eff = effective_controls(schedule, self._settings, self._machine_of(schedule))
         run_id = _new_run_id(schedule.id)
         active = ActiveRun(
             run_id=run_id, schedule_id=schedule.id, trigger=trigger, machine_id=schedule.machine_id,
             script=schedule.script, args=list(schedule.args), timeout_s=eff["timeout_s"],
-            retries=eff["retries"], retry_delay_s=eff["retry_delay_s"], started_at=iso(self._clock()),
+            retries=eff["retries"], retry_delay_s=eff["retry_delay_s"], started_at=iso(self._clock()), env=schedule.env,
         )
         self.active[run_id] = active
         self._save_inflight()
@@ -364,7 +401,7 @@ class SchedulerLoop:
                     break
                 if first is None:
                     first = last
-                if last.outcome == SUCCESS or last.outcome not in FAIL_OUTCOMES or last.outcome == "script_not_found":
+                if last.outcome == SUCCESS or last.outcome not in FAIL_OUTCOMES or last.outcome in NO_RETRY_OUTCOMES:
                     break
                 if active.attempt > active.retries:
                     break
@@ -388,7 +425,7 @@ class SchedulerLoop:
 
     async def _attempt(self, active: ActiveRun, skip_start: bool) -> Attempt:
         config = self._config_store.get()
-        machine = next((m for m in config.machines if m.machine_id == active.machine_id), None)
+        machine, client = self._target(active.machine_id)
         if machine is None:
             return Attempt("missed", f"machine {active.machine_id} is not in the config")
         settings = config.scheduler
@@ -397,8 +434,9 @@ class SchedulerLoop:
 
         if not skip_start:
             try:
-                result = await self._client.start_run(
-                    machine, endpoint_id, active.script, active.args, active.timeout_s, settings.log_output_tail_kb
+                extra = {"env": active.env} if active.machine_id is None else {}
+                result = await client.start_run(
+                    machine, endpoint_id, active.script, active.args, active.timeout_s, settings.log_output_tail_kb, **extra
                 )
             except EndpointAuthRejected as exc:
                 reason = FORBIDDEN_IP_TEXT if exc.forbidden_ip else AUTH_REJECTED_TEXT
@@ -406,13 +444,15 @@ class SchedulerLoop:
             except EndpointError as exc:
                 return Attempt("missed", f"scheduler endpoint unreachable: {exc}", started_at=started, ended_at=iso(self._clock()))
             if result.kind == "script_not_found":
-                body = await self._with_resolved(machine, active.script, dict(result.body))
+                body = await self._with_resolved(client, machine, active.script, dict(result.body))
                 return Attempt(
                     "script_not_found", not_found_reason(active.script, body), started_at=started, ended_at=iso(self._clock()),
                     script_path=body.get("script_path") or body.get("resolved"),
                 )
             if result.kind == "locked":
                 by = f" (run {result.locked_by})" if result.locked_by else ""
+                if active.machine_id is None:
+                    return Attempt("already_running", f"script already running with env {active.env or 'test'}{by}", started_at=started, ended_at=iso(self._clock()))
                 return Attempt("skipped_locked", f"script already running on the machine{by}", started_at=started, ended_at=iso(self._clock()))
 
         poll = max(0.01, settings.tick_seconds)
@@ -422,7 +462,7 @@ class SchedulerLoop:
         errors = 0
         while True:
             try:
-                status = await self._client.get_run(machine, endpoint_id)
+                status = await client.get_run(machine, endpoint_id)
             except EndpointError as exc:
                 last_error = exc
                 errors += 1
@@ -447,11 +487,11 @@ class SchedulerLoop:
                 return Attempt("lost", f"lost contact with the scheduler endpoint: {last_error}", started_at=started, ended_at=iso(self._clock()))
             await asyncio.sleep(min(poll * 2 ** min(errors, 6), max(poll, MAX_POLL_BACKOFF_SECONDS)))
 
-    async def _with_resolved(self, machine, script: str, body: dict) -> dict:
+    async def _with_resolved(self, client, machine, script: str, body: dict) -> dict:
         if body.get("script_path") or body.get("resolved"):
             return body
         try:
-            check = await asyncio.wait_for(self._client.check_script(machine, script), CHECK_TIMEOUT_SECONDS)
+            check = await asyncio.wait_for(client.check_script(machine, script), CHECK_TIMEOUT_SECONDS)
         except (EndpointError, asyncio.TimeoutError):
             return body
         for key in ("resolved", "error"):
@@ -486,6 +526,7 @@ class SchedulerLoop:
 
     def _finish(self, active: ActiveRun, first: Optional[Attempt], last: Attempt) -> None:
         attempts = 0 if last.outcome in NOT_STARTED_OUTCOMES and active.attempt == 1 else active.attempt
+        self._log_end(active, first, last)
         self._runlog.append(active.schedule_id, {
             "run_id": active.run_id, "trigger": active.trigger,
             "started_at": (first.started_at if first else None) or active.started_at,
@@ -499,6 +540,26 @@ class SchedulerLoop:
         self.sync_alerts(self._config_store.get())
         self._after_finished(active.schedule_id, last.outcome)
         self._notify()
+
+    def _log_end(self, active: ActiveRun, first: Optional[Attempt], last: Attempt) -> None:
+        began = parse_iso((first.started_at if first else None) or active.started_at)
+        ended = parse_iso(last.ended_at) if last.ended_at else self._clock()
+        took = (ended - began).total_seconds() if began and ended else 0.0
+        where = "local" if active.machine_id is None else f"machine {active.machine_id}"
+        ok = last.outcome == SUCCESS or last.outcome == "cancelled"
+        logger.log(
+            logging.INFO if ok else logging.WARNING,
+            "run %s of schedule %s (%s, %s, %s) ended: outcome=%s exit_code=%s took %.1fs%s",
+            active.run_id, active.schedule_id, where, active.script, active.trigger, last.outcome, last.exit_code, took,
+            f" reason={last.reason}" if last.reason else "",
+        )
+        if active.machine_id is None:
+            out, err = self._local.output(active.endpoint_run_id())
+        else:
+            out, err = last.stdout_tail, last.stderr_tail
+        for name, text in (("stdout", out), ("stderr", err)):
+            if text and text.strip():
+                output_logger.info("run %s %s begin\n%s\nrun %s %s end", active.run_id, name, text.rstrip("\n"), active.run_id, name)
 
     def sync_alerts(self, config) -> None:
         live = set()
@@ -540,6 +601,9 @@ class SchedulerLoop:
     def _save_inflight_periodic(self, now: datetime) -> None:
         if time.monotonic() - self._last_tick_saved >= LAST_TICK_SAVE_SECONDS:
             self._save_inflight()
+
+
+LOCAL_MACHINE = object()
 
 
 def not_found_reason(script: str, body: dict) -> str:

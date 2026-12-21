@@ -14,7 +14,6 @@ def _write_config(tmp_path, node_poll_seconds: int = 1) -> str:
     config = {
         "settings": {
             "auth": {"web_client_id": "w", "web_client_secret": "w", "app_client_id": "a", "app_client_secret": "a"},
-            "ack_pin": "1234",
             "node_poll_seconds": node_poll_seconds,
         },
         "alerts": {},

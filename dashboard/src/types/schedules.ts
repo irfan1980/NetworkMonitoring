@@ -1,4 +1,4 @@
-import type { ScheduleSummary } from './relay';
+import type { ScheduleEnv, ScheduleSummary, ScheduleTarget } from './relay';
 
 export type TriggerKind = 'cron' | 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'event';
 export type EventKind = 'machine_online' | 'relay_start' | 'after_schedule';
@@ -51,7 +51,9 @@ export interface ScheduleDetail extends ScheduleSummary {
 
 export interface ScheduleInput {
   name: string;
-  machine_id: number;
+  target: ScheduleTarget;
+  env: ScheduleEnv | null;
+  machine_id: number | null;
   script: string;
   args: string[];
   enabled: boolean;
@@ -105,8 +107,20 @@ export interface CheckScriptResult {
   error?: string;
 }
 
+export interface LocalScript {
+  path: string;
+  has_config: boolean;
+  scheduled_by: number[];
+}
+
+export interface LocalScriptsResult {
+  enabled: boolean;
+  env_files?: Record<ScheduleEnv, boolean>;
+  scripts: LocalScript[];
+}
+
 export interface RunStartResult {
   run_id: string;
-  status: 'started' | 'skipped_locked' | 'missed';
+  status: 'started' | 'skipped_locked' | 'missed' | 'script_not_found' | 'already_running';
   reason?: string;
 }

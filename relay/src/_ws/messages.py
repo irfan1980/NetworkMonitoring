@@ -27,7 +27,7 @@ class AckMessage(BaseModel):
     clientId: Optional[str] = None
     ackedBy: Optional[str] = None
     device: Optional[str] = None
-    pin: Optional[str] = None
+    account_secret: Optional[str] = None
 
 
 class SilenceMessage(BaseModel):

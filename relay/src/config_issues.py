@@ -24,16 +24,6 @@ def compute_config_issues(config: RelayConfig, schedules=None, state_dir=None) -
 
     for server in config.servers:
         used_bus_ids.update(server.used_buses)
-        if not server.used_buses:
-            issues.append(
-                ConfigIssue(
-                    code="server_unused_by_any_bus",
-                    severity="info",
-                    message=f"server {server.id} ({server.name!r}) has an empty "
-                    "used_buses — it is configured but not attached to any bus.",
-                    where={"serverId": server.id},
-                )
-            )
 
     seen_databases: dict[tuple, int] = {}
     for server in config.servers:
@@ -78,7 +68,7 @@ def compute_config_issues(config: RelayConfig, schedules=None, state_dir=None) -
 
     push = config.settings.push
     if push.enabled:
-        from _push.paths import RELAY_ROOT, resolve_accounts_path, resolve_push_path
+        from _push.paths import resolve_push_path
 
         if not resolve_push_path(push.service_account_file).is_file():
             issues.append(
@@ -90,17 +80,20 @@ def compute_config_issues(config: RelayConfig, schedules=None, state_dir=None) -
                     where={"entity": "settings.push.service_account_file"},
                 )
             )
-        accounts_path = resolve_accounts_path(push.accounts_file, state_dir or RELAY_ROOT / "state")
-        if not accounts_path.is_file():
-            issues.append(
-                ConfigIssue(
-                    code="push_accounts_file_missing",
-                    severity="info",
-                    message=f"push is enabled but the accounts file {str(accounts_path)!r} does not exist; "
-                    "no device can register until it is created.",
-                    where={"entity": "settings.push.accounts_file"},
+        if state_dir is not None:
+            from _push.accounts import AccountStore
+            from _state.database import Database
+
+            if AccountStore(Database.for_dir(state_dir)).count() == 0:
+                issues.append(
+                    ConfigIssue(
+                        code="push_no_accounts",
+                        severity="info",
+                        message="push is enabled but the user_accounts table is empty; nobody can log in or register a device "
+                        "until an account is added (see relay/README.md).",
+                        where={"entity": "user_accounts"},
+                    )
                 )
-            )
 
     for name, value in (
         ("bus", config.alerts.object_severities.bus),
@@ -122,6 +115,8 @@ def compute_config_issues(config: RelayConfig, schedules=None, state_dir=None) -
 
     machines_by_id = {m.machine_id: m for m in config.machines}
     for schedule in schedules or []:
+        if schedule.machine_id is None:
+            continue
         machine = machines_by_id.get(schedule.machine_id)
         where = {"scheduleId": schedule.id, "machineId": schedule.machine_id}
         if machine is None:

@@ -9,6 +9,7 @@ from _scheduler.inflight import InflightStore
 from _scheduler.utc import iso
 
 from .conftest import SCRIPT
+from tests._state_helpers import read_doc
 
 
 def raw_config_update(harness, **scheduler):
@@ -388,7 +389,7 @@ async def test_inflight_run_is_resumed_and_recorded_after_a_restart(harness):
     await harness.until(lambda: f"{dispatched.run_id}-1" in harness.endpoint.runs)
     await harness.loop.shutdown()
     assert harness.runs(schedule.id) == []
-    saved = json.loads((harness.state_dir / "scheduler" / "inflight.json").read_text())
+    saved = read_doc(harness.state_dir, "scheduler/inflight")
     assert [r["run_id"] for r in saved["runs"]] == [dispatched.run_id]
 
     endpoint_id = f"{dispatched.run_id}-1"
@@ -400,7 +401,7 @@ async def test_inflight_run_is_resumed_and_recorded_after_a_restart(harness):
     rows = harness.runs(schedule.id)
     assert len(rows) == 1 and rows[0]["run_id"] == dispatched.run_id and rows[0]["outcome"] == "success"
     assert not any(r.url.path == "/runs" and r.method == "POST" and json.loads(r.content)["run_id"] != endpoint_id for r in harness.endpoint.requests)
-    assert json.loads((harness.state_dir / "scheduler" / "inflight.json").read_text())["runs"] == []
+    assert read_doc(harness.state_dir, "scheduler/inflight")["runs"] == []
     await restarted.shutdown()
 
 
@@ -432,10 +433,11 @@ async def test_resume_skips_runs_of_deleted_schedules(harness):
     await restarted.shutdown()
 
 
-async def test_no_timeout_by_default_sends_zero(harness):
+async def test_unset_timeout_sends_the_60_minute_default(harness):
+    raw_config_update(harness, default_timeout_minutes=0)
     await run_once(harness, controls={"retry_delay_s": 0})
     start = next(r for r in harness.endpoint.requests if r.url.path == "/runs")
-    assert json.loads(start.content)["timeout_s"] == 0
+    assert json.loads(start.content)["timeout_s"] == 3600
 
 
 async def test_timeout_zero_is_allowed_per_schedule_and_per_machine(tmp_path, config_dict):
@@ -444,10 +446,9 @@ async def test_timeout_zero_is_allowed_per_schedule_and_per_machine(tmp_path, co
     assert machine({"enabled": True, "timeout_minutes": 0}).scheduler_defaults.timeout_minutes == 0
     h = with_machine_scheduler(tmp_path, config_dict, {"enabled": True, "timeout_minutes": 0}, default_timeout_minutes=5)
     d = detail(h, h.add(controls={}))
-    assert d["effective"]["timeout_s"] == 0 and d["effective_source"]["timeout_s"] == "machine"
-    assert d["timeout_display"] == "none"
+    assert d["effective"]["timeout_s"] == 300 and d["effective_source"]["timeout_s"] == "default"
     d = detail(h, h.add(controls={"timeout_s": 0}))
-    assert d["effective_source"]["timeout_s"] == "schedule" and d["effective"]["timeout_s"] == 0
+    assert d["effective"]["timeout_s"] == 300
     d = detail(h, h.add(controls={"timeout_s": 90}))
     assert d["timeout_display"] == "90s"
 
@@ -485,7 +486,7 @@ async def test_waiting_flag_is_not_persisted(harness):
     await harness.until(lambda: f"{dispatched.run_id}-1" in harness.endpoint.runs)
     harness.endpoint.down = True
     await harness.until(lambda: harness.loop.is_waiting(schedule.id))
-    saved = json.loads((harness.state_dir / "scheduler" / "inflight.json").read_text())
+    saved = read_doc(harness.state_dir, "scheduler/inflight")
     assert "waiting" not in saved["runs"][0]
     await harness.loop.shutdown()
 
@@ -528,7 +529,7 @@ async def test_stop_kills_through_the_endpoint_and_logs_cancelled(harness):
     row = harness.runs(schedule.id)[0]
     assert (row["outcome"], row["reason"], row["run_id"]) == ("cancelled", "stopped by user", dispatched.run_id)
     assert not harness.loop.is_running(schedule.id)
-    assert json.loads((harness.state_dir / "scheduler" / "inflight.json").read_text())["runs"] == []
+    assert read_doc(harness.state_dir, "scheduler/inflight")["runs"] == []
 
 
 async def test_stop_abandons_when_the_endpoint_is_unreachable(harness):
@@ -540,7 +541,7 @@ async def test_stop_abandons_when_the_endpoint_is_unreachable(harness):
     row = harness.runs(schedule.id)[0]
     assert row["outcome"] == "cancelled"
     assert row["reason"].startswith("abandoned while endpoint unreachable (script may still be running on the machine")
-    assert json.loads((harness.state_dir / "scheduler" / "inflight.json").read_text())["runs"] == []
+    assert read_doc(harness.state_dir, "scheduler/inflight")["runs"] == []
     harness.endpoint.down = False
     await asyncio.sleep(0.1)
     assert len(harness.runs(schedule.id)) == 1
@@ -677,3 +678,156 @@ async def test_check_error_code_fills_the_reason_when_start_body_has_none(harnes
     harness.endpoint.check_extra["gone.py"] = {"resolved": r"C:\s\gone.py", "error": "outside_scripts_dir"}
     _, _, runs = await run_once(harness, script="gone.py")
     assert runs[0]["reason"] == r"script not found: C:\s\gone.py (outside services folder)"
+
+
+async def test_local_schedule_runs_a_script_and_is_missed_when_it_is_gone(harness, tmp_path, monkeypatch):
+    (tmp_path / "scripts" / "job").mkdir(parents=True)
+    (tmp_path / "scripts" / "job" / "run.py").write_text("print('local ok')\n")
+    (tmp_path / "scripts" / ".env.test").write_text("")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path / "scripts"))
+    harness.registry.state_for(1).status = "offline"
+    _, dispatched, runs = await run_once(harness, target="local", machine_id=None, script="job/run.py")
+    assert dispatched.status == "started"
+    assert (runs[0]["outcome"], runs[0]["exit_code"]) == ("success", 0) and "local ok" in runs[0]["stdout_tail"]
+
+    gone = harness.add(target="local", machine_id=None, script="job/gone.py")
+    assert harness.loop.dispatch(gone, "manual").status == "script_not_found"
+
+
+async def test_local_missing_env_file_is_missed_never_falls_back(harness, tmp_path, monkeypatch):
+    (tmp_path / "scripts" / "job").mkdir(parents=True)
+    (tmp_path / "scripts" / "job" / "run.py").write_text("print('x')\n")
+    (tmp_path / "scripts" / ".env.test").write_text("")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path / "scripts"))
+    sched = harness.add(target="local", machine_id=None, script="job/run.py", env="production")
+    result = harness.loop.dispatch(sched, "manual")
+    assert result.status == "script_not_found" and result.reason == "env_file_missing: .env.production"
+
+
+async def test_local_config_faults_count_as_failures_and_alert_without_retrying(harness, tmp_path, monkeypatch):
+    (tmp_path / "scripts" / "job").mkdir(parents=True)
+    (tmp_path / "scripts" / "job" / "run.py").write_text("print('x')\n")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path / "scripts"))
+    sched = harness.add(target="local", machine_id=None, script="job/run.py", env="production", fail_threshold=2,
+                        controls={"retries": 3, "retry_delay_s": 0})
+    harness.loop.start()
+    for _ in range(2):
+        harness.loop.dispatch(sched, "scheduled")
+    rows = harness.runs(sched.id)
+    assert [(r["outcome"], r["attempts"]) for r in rows] == [("script_not_found", 0)] * 2
+    assert harness.runlog.state(sched.id).consecutive_failures == 2
+    assert harness.runlog.state(sched.id).color(2) == "red"
+    assert harness.schedule_incidents.is_open(AlertKey("schedule", str(sched.id)))
+    from _scheduler.wire import schedule_row
+    row = schedule_row(sched, harness.config_store.get(), harness.health, harness.runlog, harness.loop)
+    assert row["state"] == "red" and "env_file_missing: .env.production" in row["reason"]
+
+
+async def test_local_disabled_counts_as_a_failure(harness, tmp_path, monkeypatch):
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path))
+    raw_config_update(harness, local={"enabled": False})
+    sched = harness.add(target="local", machine_id=None, script="job/run.py")
+    harness.loop.start()
+    result = harness.loop.dispatch(sched, "scheduled")
+    assert result.status == "script_not_found" and "disabled" in result.reason
+
+
+async def test_local_env_vars_reach_the_script(harness, tmp_path, monkeypatch):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / ".env.production").write_text("")
+    (tmp_path / "scripts" / "job").mkdir(parents=True)
+    (tmp_path / "scripts" / "job" / "run.py").write_text("import os\nprint(os.environ['SCRIPT_ENV'], os.environ['SCRIPT_ENV_FILE'])\n")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path / "scripts"))
+    monkeypatch.setenv("RELAY_SCRIPTS_CONFIG_DIR", str(cfg))
+    _, dispatched, runs = await run_once(harness, target="local", machine_id=None, script="job/run.py", env="production")
+    assert dispatched.status == "started" and runs[0]["outcome"] == "success"
+    assert f"production {(cfg / '.env.production').resolve()}" in runs[0]["stdout_tail"]
+
+
+def _slow_local(tmp_path, monkeypatch):
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    for name in ("test", "production"):
+        (cfg / f".env.{name}").write_text("")
+    (tmp_path / "scripts" / "job").mkdir(parents=True)
+    (tmp_path / "scripts" / "job" / "slow.py").write_text("import time\ntime.sleep(1.5)\n")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path / "scripts"))
+    monkeypatch.setenv("RELAY_SCRIPTS_CONFIG_DIR", str(cfg))
+
+
+async def test_local_test_and_production_of_the_same_script_run_side_by_side(harness, tmp_path, monkeypatch):
+    _slow_local(tmp_path, monkeypatch)
+    test = harness.add(target="local", machine_id=None, script="job/slow.py", env="test")
+    prod = harness.add(target="local", machine_id=None, script="job/slow.py", env="production")
+    harness.loop.start()
+    results = [harness.loop.dispatch(test, "scheduled"), harness.loop.dispatch(prod, "scheduled")]
+    assert [r.status for r in results] == ["started", "started"]
+    await harness.settle(timeout=20)
+    assert [harness.runs(s.id)[0]["outcome"] for s in (test, prod)] == ["success", "success"]
+
+
+async def test_local_same_script_and_env_overlap_is_skipped_and_alerts(harness, tmp_path, monkeypatch):
+    _slow_local(tmp_path, monkeypatch)
+    a = harness.add(target="local", machine_id=None, script="job/slow.py", env="test", fail_threshold=1)
+    b = harness.add(target="local", machine_id=None, script="job/slow.py", env="test", fail_threshold=1)
+    harness.loop.start()
+    assert harness.loop.dispatch(a, "scheduled").status == "started"
+    await harness.until(lambda: any(harness.loop._local._locks.glob("*.lock")))
+    await harness.until(lambda: (harness.loop._local._locks.exists() and any(p.read_text() for p in harness.loop._local._locks.glob("*.lock"))))
+    harness.loop.dispatch(b, "scheduled")
+    await harness.settle(timeout=20)
+    row = harness.runs(b.id)[0]
+    assert row["outcome"] == "already_running" and "already running" in row["reason"]
+    assert harness.schedule_incidents.is_open(AlertKey("schedule", str(b.id)))
+    assert harness.runs(a.id)[0]["outcome"] == "success"
+
+
+async def test_local_same_schedule_overlap_alerts(harness, tmp_path, monkeypatch):
+    _slow_local(tmp_path, monkeypatch)
+    a = harness.add(target="local", machine_id=None, script="job/slow.py", fail_threshold=1)
+    harness.loop.start()
+    first = harness.loop.dispatch(a, "scheduled")
+    second = harness.loop.dispatch(a, "scheduled")
+    assert (first.status, second.status) == ("started", "already_running")
+    assert harness.schedule_incidents.is_open(AlertKey("schedule", str(a.id)))
+    await harness.settle(timeout=20)
+
+
+async def test_run_end_is_logged_once_with_run_id_and_duration(harness, caplog):
+    caplog.set_level(logging.INFO, logger="relay.scheduler")
+    harness.endpoint.add_script(SCRIPT, exit_code=3)
+    _, dispatched, _ = await run_once(harness)
+    lines = [r for r in caplog.records if r.name == "relay.scheduler" and "ended" in r.getMessage()]
+    assert len(lines) == 1 and lines[0].levelno == logging.WARNING
+    msg = lines[0].getMessage()
+    assert dispatched.run_id in msg and "outcome=failed" in msg and "exit_code=3" in msg and "took " in msg
+
+
+async def test_finished_local_run_is_written_to_the_schedule_log_with_its_output(harness, tmp_path, monkeypatch):
+    import logging
+    from datetime import datetime
+
+    from _lib.file_logging import DatedFileHandler
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / ".env.test").write_text("")
+    (tmp_path / "scripts" / "job").mkdir(parents=True)
+    (tmp_path / "scripts" / "job" / "run.py").write_text("import sys\nprint('hello-out')\nprint('boom-err', file=sys.stderr)\n")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path / "scripts"))
+    monkeypatch.setenv("RELAY_SCRIPTS_CONFIG_DIR", str(cfg))
+    handler = DatedFileHandler(tmp_path / "logs", "schedule", logging.INFO)
+    sched = logging.getLogger("relay.scheduler")
+    old_level = sched.level
+    sched.addHandler(handler)
+    sched.setLevel(logging.INFO)
+    try:
+        _, _, runs = await run_once(harness, target="local", machine_id=None, script="job/run.py")
+    finally:
+        sched.removeHandler(handler)
+        sched.setLevel(old_level)
+        handler.close()
+    text = (tmp_path / "logs" / f"{datetime.now():%Y-%m-%d}_schedule_log.log").read_text(encoding="utf-8")
+    rid = runs[0]["run_id"]
+    assert f"run {rid} of schedule" in text and "ended: outcome=success" in text
+    assert f"run {rid} stdout begin\nhello-out" in text and f"run {rid} stderr begin\nboom-err" in text

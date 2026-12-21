@@ -17,6 +17,11 @@ REBOOT = "@reboot"
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
+def relative_ok(path: str) -> bool:
+    drive = len(path) > 1 and path[1] == ":"
+    return bool(path) and not drive and not path.startswith("/") and ".." not in path.split("/")
+
+
 class Trigger(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -77,7 +82,7 @@ class Trigger(BaseModel):
 class Controls(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    timeout_s: Optional[float] = Field(None, ge=0, description="0 means no timeout; null inherits.")
+    timeout_s: Optional[float] = Field(None, ge=0, description="0 or null inherits the machine/default timeout (default 60 min); there is no unlimited run.")
     retries: Optional[int] = Field(None, ge=0)
     retry_delay_s: Optional[float] = Field(None, ge=0)
     no_overlap: bool = True
@@ -96,14 +101,36 @@ class ScheduleInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(..., min_length=1, max_length=120)
-    machine_id: int
+    target: Literal["remote", "local"] = "remote"
+    machine_id: Optional[int] = None
     script: str = Field(..., min_length=1)
     args: list[str] = Field(default_factory=list)
     enabled: bool = True
     trigger: Trigger
     controls: Controls = Field(default_factory=Controls)
     fail_threshold: Optional[int] = Field(None, ge=1)
+    env: Optional[Literal["test", "production"]] = Field(None, description="Local only: script env file (.env.<env>). Null for remote.")
+
+    @model_validator(mode="after")
+    def _target(self) -> "ScheduleInput":
+        if self.target == "remote":
+            if self.machine_id is None:
+                raise ValueError("machine_id is required for a remote schedule")
+            self.env = None
+        else:
+            self.env = self.env or "test"
+            self.machine_id = None
+            if self.trigger.kind == "event" and self.trigger.event == "machine_online":
+                raise ValueError("machine_online cannot trigger a local schedule (there is no machine)")
+            self.script = self.script.strip().replace("\\", "/")
+            if not relative_ok(self.script):
+                raise ValueError("local script must be a path relative to the scripts root (no absolute path or '..')")
+        return self
 
 
 class Schedule(ScheduleInput):
     id: int
+
+    def stored(self) -> dict:
+        # remote schedules omit the defaults so a relay without local support (extra="forbid") can still read them
+        return self.model_dump(mode="json", exclude=None if self.target == "local" else {"target", "env"})

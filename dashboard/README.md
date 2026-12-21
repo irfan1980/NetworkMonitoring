@@ -1,6 +1,6 @@
 # dashboard
 
-Expo (SDK 57, TypeScript) app for the Service Bus monitoring dashboard: a live view of the DB-to-DB sync estate served by `relay/`, read-only towards the databases and buses. The Scheduler tab (`app/scheduler/`) creates and edits schedules on the relay and starts test runs on machines; every such action needs the relay's PIN (`docs/scheduler/`, `docs/dashboard/architecture/frontend/screens/Scheduler.md`). It runs as a static web build (wall display) and as an Android/iOS app. Design notes live in `../docs/dashboard/`; the wire format is `../docs/dashboard-data-contract.md`.
+Expo (SDK 57, TypeScript) app for the Service Bus monitoring dashboard: a live view of the DB-to-DB sync estate served by `relay/`, read-only towards the databases and buses. The Scheduler tab (`app/scheduler/`) creates and edits schedules on the relay and starts test runs on machines; every such action needs the signed-in user's own account secret (`docs/scheduler/`, `docs/dashboard/architecture/frontend/screens/Scheduler.md`). It runs as a static web build (wall display) and as an Android/iOS app. Design notes live in `../docs/dashboard/`; the wire format is `../docs/dashboard-data-contract.md`.
 
 The app talks to one relay: one WebSocket for the machine inventory, one WebSocket per online machine, and a few HTTP calls for drill-down. There are no user accounts. A kiosk access-code gate and relay client credentials exist (below); neither is a user system.
 

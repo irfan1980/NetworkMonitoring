@@ -17,7 +17,7 @@ def test_app_starts_and_serves_health(write_config, config_dict):
 
 
 def test_app_refuses_to_start_on_bad_startup_config(write_config, config_dict):
-    del config_dict["settings"]["ack_pin"]
+    config_dict["settings"]["log_retention_days"] = 0
     path = write_config(config_dict)
 
     with pytest.raises(StartupConfigError):

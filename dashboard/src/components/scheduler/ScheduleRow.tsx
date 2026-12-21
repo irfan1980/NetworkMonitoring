@@ -50,6 +50,8 @@ export function ScheduleRow({ schedule, onPress, showMachine = true, footer }: P
         <Text style={styles.id}>#{schedule.id}</Text>
         <Text style={styles.name}>{schedule.name}</Text>
         {schedule.running ? <Pill label="RUNNING" color={colors.accent} /> : null}
+        {schedule.target === 'local' && schedule.env === 'production' ? <Pill label="PRODUCTION" color={colors.warn} /> : null}
+        {schedule.target === 'local' && schedule.env !== 'production' ? <Text style={styles.secondary}>test</Text> : null}
       </View>
     </View>
   );

@@ -25,7 +25,7 @@ def _hello(ws):
 
 
 def test_dashboard_ack_shape_validates():
-    msg = validate_inbound({"type": "ack", "alertId": "machine:4", "ackedBy": "dash-web", "pin": "1234"})
+    msg = validate_inbound({"type": "ack", "alertId": "machine:4", "ackedBy": "dash-web", "account_secret": "test-secret"})
     assert msg is not None and msg.alertId == "machine:4" and msg.ackedBy == "dash-web" and msg.clientId is None
 
 
@@ -39,31 +39,31 @@ def test_ack_with_the_right_pin_gets_an_ok_result(client):
     _raise(client)
     with client.websocket_connect(f"/ws?{AUTH_QS}") as ws:
         _hello(ws)
-        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "pin": "1234"})
+        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "account_secret": "test-secret"})
         assert ws.receive_json() == {"type": "ackResult", "alertId": "machine:4", "ok": True, "reason": None}
 
 
 def test_ack_with_a_wrong_or_missing_pin_is_refused_with_a_reason(client):
     with client.websocket_connect(f"/ws?{AUTH_QS}") as ws:
         _hello(ws)
-        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "pin": "0000"})
-        assert ws.receive_json() == {"type": "ackResult", "alertId": "machine:4", "ok": False, "reason": "invalid_pin"}
+        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "account_secret": "0000"})
+        assert ws.receive_json() == {"type": "ackResult", "alertId": "machine:4", "ok": False, "reason": "invalid_secret"}
         ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash"})
-        assert ws.receive_json()["reason"] == "invalid_pin"
+        assert ws.receive_json()["reason"] == "invalid_secret"
 
 
 def test_legacy_ack_with_client_id_still_works(client):
     _raise(client)
     with client.websocket_connect(f"/ws?{AUTH_QS}") as ws:
         _hello(ws)
-        ws.send_json({"type": "ack", "alertId": "machine:4", "clientId": "c1", "pin": "1234"})
+        ws.send_json({"type": "ack", "alertId": "machine:4", "clientId": "c1", "account_secret": "test-secret"})
         assert ws.receive_json()["ok"] is True
 
 
 def test_ack_for_an_alert_that_is_not_active_is_refused(client):
     with client.websocket_connect(f"/ws?{AUTH_QS}") as ws:
         _hello(ws)
-        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "pin": "1234"})
+        ws.send_json({"type": "ack", "alertId": "machine:4", "ackedBy": "dash", "account_secret": "test-secret"})
         assert ws.receive_json() == {"type": "ackResult", "alertId": "machine:4", "ok": False, "reason": "unknown_alert"}
 
 
@@ -83,6 +83,6 @@ def test_rate_limited_acks_get_a_rate_limited_result(write_config, config_dict):
         _hello(ws)
         reasons = []
         for _ in range(4):
-            ws.send_json({"type": "ack", "alertId": "machine:4", "clientId": "c1", "pin": "0000"})
+            ws.send_json({"type": "ack", "alertId": "machine:4", "clientId": "c1", "account_secret": "0000"})
             reasons.append(ws.receive_json()["reason"])
-        assert reasons[:2] == ["invalid_pin", "invalid_pin"] and reasons[2:] == ["rate_limited", "rate_limited"]
+        assert reasons[:2] == ["invalid_secret", "invalid_secret"] and reasons[2:] == ["rate_limited", "rate_limited"]

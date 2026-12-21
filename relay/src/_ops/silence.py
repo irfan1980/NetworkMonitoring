@@ -11,8 +11,8 @@ from _ws.rate_limit import AckRateLimiter
 logger = logging.getLogger("relay.ops.silence")
 # silences are in-memory only: deliberately not persisted via atomic_write_json
 
-PIN_REJECTED_REASON = "invalid_pin"
-PIN_RATE_LIMITED_REASON = "rate_limited"
+SECRET_REJECTED_REASON = "invalid_secret"
+SECRET_RATE_LIMITED_REASON = "rate_limited"
 
 
 def _now_utc() -> datetime:
@@ -41,11 +41,11 @@ class Silence:
         }
 
 
-class PinRejected(Exception):
+class SecretRejected(Exception):
     pass
 
 
-class PinRateLimited(Exception):
+class SecretRateLimited(Exception):
     pass
 
 
@@ -61,14 +61,15 @@ class SilenceStore:
         self._next_id = 1
         self._silences: dict[int, Silence] = {}
 
-    def verify_pin(self, client_id: str, supplied_pin: Optional[str], configured_pin: str) -> None:
+    def verify_secret(self, client_id: str, supplied: Optional[str], account_secret: str) -> None:
+        """Confirm the caller re-entered their own account secret; client_id is the account name."""
         if self._pin_rate_limiter.is_locked(client_id):
-            logger.warning("ops/silence PIN attempt rate-limited for client_id=%s", client_id)
-            raise PinRateLimited(PIN_RATE_LIMITED_REASON)
-        if not supplied_pin or not timing_safe_equal_str(supplied_pin, configured_pin):
+            logger.warning("account-secret confirmation rate-limited for account=%s", client_id)
+            raise SecretRateLimited(SECRET_RATE_LIMITED_REASON)
+        if not supplied or not timing_safe_equal_str(supplied, account_secret):
             self._pin_rate_limiter.record_failure(client_id)
-            logger.warning("ops/silence PIN attempt rejected for client_id=%s", client_id)
-            raise PinRejected(PIN_REJECTED_REASON)
+            logger.warning("account-secret confirmation rejected for account=%s", client_id)
+            raise SecretRejected(SECRET_REJECTED_REASON)
 
     def create(self, reason: str, minutes: float, created_by: str) -> Silence:
         now = self._now()

@@ -12,8 +12,8 @@ from main import create_app
 from .fake_endpoint import FakeEndpoint
 
 AUTH = {"Authorization": "Bearer test-session-token-0123456789abcdef0123456789abcdef"}
-PIN = {"X-Ack-Pin": "1234", **AUTH}
-BAD_PIN = {"X-Ack-Pin": "0000", **AUTH}
+PIN = {"X-Account-Secret": "test-secret", **AUTH}
+BAD_PIN = {"X-Account-Secret": "0000", **AUTH}
 SCRIPT = r"D:\jobs\ok.cmd"
 
 BODY = {
@@ -75,7 +75,7 @@ def call(client, method, path, body, headers):
 
 @pytest.mark.parametrize("method,path,body", WRITE_ROUTES)
 def test_every_write_route_needs_client_auth(client, method, path, body):
-    assert call(client, method, path, body, {"X-Ack-Pin": "1234"}).status_code == 401
+    assert call(client, method, path, body, {"X-Account-Secret": "test-secret"}).status_code == 401
 
 
 @pytest.mark.parametrize("method,path,body", WRITE_ROUTES)
@@ -117,9 +117,9 @@ def test_create_returns_the_detail_shape(client):
     assert detail["state"] == "grey" and detail["reason"] == "endpoint not checked yet"
     assert detail["fail_threshold"] == 5 and detail["stored_fail_threshold"] == 5
     assert detail["effective"] == {
-        "timeout_s": 0, "retries": 0, "retry_delay_s": 60, "run_if_missed": False, "fail_threshold": 5,
+        "timeout_s": 3600, "retries": 0, "retry_delay_s": 60, "run_if_missed": False, "fail_threshold": 5,
     }
-    assert detail["timeout_display"] == "none"
+    assert detail["timeout_display"] == "3600s"
     assert detail["running"] is False and detail["last_run"] is None and detail["args"] == ["-v"]
     assert detail["next_run"] is None
 
@@ -353,10 +353,11 @@ def test_config_check_flags_schedules_with_a_bad_machine(client, app):
 def test_scheduler_config_section_is_optional_and_defaulted(write_config, config_dict):
     config = create_app(write_config(config_dict)).state.config_store.get().scheduler
     assert config.model_dump() == {
+        "local": {"enabled": True, "scripts_root": None, "python": None, "config_dir": None},
         "executor_port": 8095, "relay_ip": "10.101.8.85", "tick_seconds": 1, "health_probe_seconds": 5,
-        "health_down_after_misses": 2, "default_timeout_minutes": 0, "default_retries": 0,
+        "health_down_after_misses": 2, "default_timeout_minutes": 60, "default_retries": 0,
         "default_retry_delay_seconds": 60, "default_fail_threshold": 3, "default_run_if_missed": False,
-        "success_exit_codes": [0], "log_keep_days": 90, "log_keep_runs": 1000, "log_output_tail_kb": 64, "extra_allowed_ips": [],
+        "success_exit_codes": [0], "log_keep_days": 90, "log_keep_runs": 1000, "log_output_tail_kb": 64, "log_max_age_days": 30, "extra_allowed_ips": [],
     }
     assert config_dict["machines"][0].get("machine_scheduler") is None
 
@@ -389,7 +390,7 @@ def test_stop_route_returns_run_id_and_status_and_frees_the_schedule(client, app
 
 def test_pin_errors_carry_both_the_detail_and_the_error_shape(limited_client):
     missing = limited_client.post("/api/schedules/1/run", headers=AUTH)
-    assert missing.json() == {"detail": "invalid_pin", "error": "invalid_pin", "message": "wrong PIN"}
+    assert missing.json() == {"detail": "invalid_secret", "error": "invalid_secret", "message": "wrong account secret"}
     for _ in range(2):
         limited_client.post("/api/schedules/1/run", headers=BAD_PIN)
     locked = limited_client.post("/api/schedules/1/run", headers=BAD_PIN)
@@ -421,3 +422,149 @@ def test_runs_endpoint_returns_script_path_and_interpreter(client, app):
     })
     run = client.get("/api/schedules/1/runs", headers=AUTH).json()["runs"][0]
     assert run["script_path"] == r"C:\s\ok.cmd" and run["interpreter"] == "cmd.exe"
+
+
+def local_app_env(monkeypatch, tmp_path):
+    for name in ("a_job", "b_job", "_skip", "local-skip"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "run.py").write_text("")
+    (tmp_path / "a_job" / "config.json").write_text("{}")
+    (tmp_path / ".env.production").write_text("")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(tmp_path))
+
+
+LOCAL = {"target": "local", "script": "a_job/run.py"}
+
+
+def test_local_scripts_listing_marks_scheduled_ones(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    created = create(client, **LOCAL, machine_id=None)
+    assert created["target"] == "local" and created["machine_id"] is None
+
+    body = client.get("/api/schedules/local/scripts", headers=AUTH).json()
+    assert body == {"enabled": True, "scripts": [
+        {"path": "a_job/run.py", "has_config": True, "scheduled_by": [1]},
+        {"path": "b_job/run.py", "has_config": False, "scheduled_by": []},
+    ], "env_files": {"test": False, "production": True}}
+    free = client.get("/api/schedules/local/scripts?unscheduled_only=true", headers=AUTH).json()
+    assert [x["path"] for x in free["scripts"]] == ["b_job/run.py"]
+
+
+def test_local_env_defaults_validates_and_remote_is_null(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    assert create(client, **LOCAL, machine_id=None)["env"] == "test"
+    assert create(client, **LOCAL, machine_id=None, env="production")["env"] == "production"
+    bad = client.post("/api/schedules", json={**BODY, **LOCAL, "machine_id": None, "env": "staging"}, headers=PIN)
+    assert bad.status_code == 422 and bad.json()["error"] == "invalid_schedule"
+    remote = create(client, env="production")
+    assert remote["env"] is None
+    assert client.get(f"/api/schedules/{remote['id']}", headers=AUTH).json()["env"] is None
+
+
+def test_remote_schedule_defaults_target_and_needs_machine(client):
+    assert create(client)["target"] == "remote"
+    body = {k: v for k, v in BODY.items() if k != "machine_id"}
+    assert client.post("/api/schedules", json=body, headers=PIN).status_code == 422
+
+
+@pytest.mark.parametrize("script", ["../x.py", "a/../../x.py", "/etc/x.py", "C:/x.py", "C:\\x.py", "\\\\srv\\x.py"])
+def test_local_schedule_rejects_paths_outside_root(client, monkeypatch, tmp_path, script):
+    local_app_env(monkeypatch, tmp_path)
+    resp = client.post("/api/schedules", json={**BODY, "target": "local", "script": script}, headers=PIN)
+    assert resp.status_code == 422
+
+
+def test_local_schedule_rejects_symlink_escape(client, monkeypatch, tmp_path):
+    root, outside = tmp_path / "root", tmp_path / "out"
+    root.mkdir(), outside.mkdir()
+    (outside / "x.py").write_text("")
+    try:
+        (root / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not permitted")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(root))
+    resp = client.post("/api/schedules", json={**BODY, "target": "local", "script": "link/x.py"}, headers=PIN)
+    assert resp.status_code == 422 and resp.json()["error"] == "invalid_script"
+
+
+def test_check_script_local(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    ok = client.post("/api/schedules/check-script", json=LOCAL, headers=PIN).json()
+    assert ok["exists"] and ok["is_file"]
+    bad = client.post("/api/schedules/check-script", json={"target": "local", "script": "../x.py"}, headers=PIN).json()
+    assert bad["error"] == "outside_scripts_dir"
+
+
+def test_local_executor_runs_throwaway_script(tmp_path, monkeypatch):
+    import asyncio
+    from _contract.schema import SchedulerSettings
+    from _scheduler.local import LocalExecutor, local_config
+
+    root = tmp_path / "scripts"
+    (root / "job").mkdir(parents=True)
+    (root / ".env.test").write_text("")
+    (root / "job" / "run.py").write_text("import os, sys\nprint('hi', os.environ['SCRIPT_CONFIG'].endswith('config.json'))\nsys.exit(3)\n")
+    monkeypatch.setenv("RELAY_SCRIPTS_ROOT", str(root))
+    ex = LocalExecutor(lambda: local_config(SchedulerSettings()), tmp_path / "state")
+
+    async def go():
+        started = await ex.start_run(None, "r1", "job/run.py", [], 30, 8)
+        assert started.kind == "running"
+        for _ in range(100):
+            st = await ex.get_run(None, "r1")
+            if st["status"] != "running":
+                return st
+            await asyncio.sleep(0.1)
+
+    st = asyncio.run(go())
+    assert st["status"] == "finished" and st["exit_code"] == 3 and "hi True" in st["stdout_tail"]
+    assert asyncio.run(ex.start_run(None, "r2", "job/missing.py", [], 30, 8)).kind == "script_not_found"
+
+
+def test_local_script_with_nul_byte_is_422_not_500(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    resp = client.post("/api/schedules", json={**BODY, "target": "local", "script": "a_job/run.py\x00.txt"}, headers=PIN)
+    assert resp.status_code == 422 and resp.json()["error"] == "invalid_script"
+    chk = client.post("/api/schedules/check-script", json={"target": "local", "script": "a\x00b.py"}, headers=PIN)
+    assert chk.status_code == 200 and chk.json()["error"] == "invalid_path"
+
+
+def test_local_script_must_be_an_existing_supported_file(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    (tmp_path / "a_job" / "notes.sql").write_text("")
+    for script, word in [("a_job", "folder"), ("a_job/nope.py", "does not exist"), (".env.production", "unsupported"), ("a_job/notes.sql", "unsupported")]:
+        resp = client.post("/api/schedules", json={**BODY, "target": "local", "script": script}, headers=PIN)
+        assert resp.status_code == 422 and resp.json()["error"] == "invalid_script" and word in resp.json()["message"], script
+    assert client.get("/api/schedules", headers=AUTH).json()["schedules"] == []
+
+
+def test_update_of_a_local_schedule_with_a_missing_script_still_works(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    created = create(client, **LOCAL, machine_id=None)
+    (tmp_path / "a_job" / "run.py").unlink()
+    body = {**BODY, **LOCAL, "machine_id": None, "name": "renamed", "enabled": False}
+    resp = client.put(f"/api/schedules/{created['id']}", json=body, headers=PIN)
+    assert resp.status_code == 200 and resp.json()["name"] == "renamed"
+    assert client.post(f"/api/schedules/{created['id']}/enable", headers=PIN).status_code == 200
+    moved = client.put(f"/api/schedules/{created['id']}", json={**body, "script": "b_job/gone.py"}, headers=PIN)
+    assert moved.status_code == 422
+
+
+def test_local_schedule_rejects_machine_online_trigger(client, monkeypatch, tmp_path):
+    local_app_env(monkeypatch, tmp_path)
+    trig = {"kind": "event", "event": "machine_online"}
+    resp = client.post("/api/schedules", json={**BODY, **LOCAL, "machine_id": None, "trigger": trig}, headers=PIN)
+    assert resp.status_code == 422 and "machine_online" in resp.json()["message"]
+    assert client.post("/api/schedules", json={**BODY, "trigger": trig}, headers=PIN).status_code == 201
+
+
+def test_another_accounts_secret_is_rejected(write_config, config_dict):
+    import json, os
+    from pathlib import Path
+    path = Path(os.environ["RELAY_STATE_DIR"]) / "auth" / "push_accounts.json"
+    accounts = json.loads(path.read_text())
+    accounts.append({"account_secret": "other-secret", "name": "Other", "min_severity": 5, "device_codes": []})
+    path.write_text(json.dumps(accounts))
+    client = TestClient(build_app(write_config, config_dict, 100))
+    resp = client.post("/api/schedules", json=BODY, headers={**AUTH, "X-Account-Secret": "other-secret"})
+    assert resp.status_code == 401 and resp.json()["error"] == "invalid_secret"

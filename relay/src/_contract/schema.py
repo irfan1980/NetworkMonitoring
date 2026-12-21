@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
@@ -53,7 +54,7 @@ class DispatchSettings(BaseModel):
 
 class PushSettings(BaseModel):
     enabled: bool = Field(False, description="Send FCM push notifications for active alerts.")
-    accounts_file: str = Field("", description="Accounts file. Empty means <state dir>/auth/push_accounts.json; relative paths resolve against relay/.")
+    accounts_file: str = Field("", description="Deprecated. Accounts live in the state database (table user_accounts). This path is read once, only to import an existing accounts file into an empty accounts table; empty means <state dir>/auth/push_accounts.json, relative paths resolve against relay/.")
     service_account_file: str = Field(
         "config/firebase-service-account.json", description="Firebase service-account key; relative paths resolve against relay/."
     )
@@ -62,6 +63,17 @@ class PushSettings(BaseModel):
     repeat_minutes_unacknowledged: float = Field(15, gt=0, description="Minutes between repeat pushes of an active, unacknowledged alert.")
     repeat_minutes_acknowledged: float = Field(30, gt=0, description="Minutes between repeat pushes of an active, acknowledged alert.")
     dashboard_url: str = Field("", description="Dashboard base URL used for web-push links.")
+
+
+class StateBackupSettings(BaseModel):
+    enabled: bool = Field(True, description="Copy the state database once a day (UTC) and delete copies past retention_days.")
+    folder: str = Field(
+        "", description="Backup folder. Empty means <state dir>/backups; relative paths resolve against relay/."
+    )
+    retention_days: int = Field(
+        30, ge=1, le=3650, description="Copies dated more than this many days ago are deleted after a successful copy. The newest copy is always kept."
+    )
+    retry_minutes: float = Field(30, gt=0, description="Minutes before a failed or missed copy is tried again, and between date checks.")
 
 
 class Settings(BaseModel):
@@ -149,9 +161,9 @@ class Settings(BaseModel):
     )
 
     max_full_rescan_backoff: int = Field(10, description="Maximum backoff multiplier between full rescans.")
-    pin_rate_limit_attempts: int = Field(5, description="PIN attempts allowed per rate-limit window.")
-    pin_rate_limit_window_seconds: int = Field(60, description="PIN rate-limit window in seconds.")
-    pin_rate_limit_lockout_seconds: int = Field(60, description="PIN lockout duration in seconds after the attempt limit is reached.")
+    pin_rate_limit_attempts: int = Field(5, description="Account-secret confirmation attempts allowed per rate-limit window.")
+    pin_rate_limit_window_seconds: int = Field(60, description="Account-secret rate-limit window in seconds.")
+    pin_rate_limit_lockout_seconds: int = Field(60, description="Account-secret lockout duration in seconds after the attempt limit is reached.")
 
     unread_min_ms: int = Field(
         15000,
@@ -204,13 +216,24 @@ class Settings(BaseModel):
         10, description="Backoff in milliseconds per attempt, multiplied by the attempt number, for atomic JSON writes."
     )
 
-    ack_pin: str = Field(..., min_length=1, description="PIN required to acknowledge alerts. No default because it is a credential.")
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_ack_pin(cls, data):
+        if isinstance(data, dict) and "ack_pin" in data:
+            logging.getLogger("relay.config").warning("settings.ack_pin is no longer used and is ignored; confirmations use the account secret")
+        return data
+
     dispatch: DispatchSettings = Field(default_factory=DispatchSettings)
     push: PushSettings = Field(default_factory=PushSettings)
+    state_backup: StateBackupSettings = Field(default_factory=StateBackupSettings)
+    log_retention_days: int = Field(
+        30, ge=1, le=3650,
+        description="Daily relay log files (<date>_info_log.log, <date>_error_log.log) dated more than this many days ago are deleted at startup and each rollover. Other files in the log folder are never touched.",
+    )
 
     ws_allowed_origins: list[str] = Field(
         default_factory=list,
-        description="Exact Origin header values allowed on top of the automatic LAN and loopback allow-list. Any other origin is refused at WebSocket upgrade.",
+        description="Exact Origin header values allowed on top of the automatic LAN and loopback allow-list. Any other origin is refused at WebSocket upgrade (close 4403) and on every REST route (403 origin_forbidden). Requests with no Origin header are not affected. The name is kept for backward compatibility; it governs REST and CORS too.",
     )
 
 
@@ -473,13 +496,21 @@ class Machine(BaseModel):
         return v
 
 
+class LocalScriptsSettings(BaseModel):
+    enabled: bool = Field(True, description="Allow schedules with target 'local' to run scripts on the relay host.")
+    scripts_root: Optional[str] = Field(None, description="Folder local schedule scripts live under. Default <repo>/scripts. RELAY_SCRIPTS_ROOT wins.")
+    python: Optional[str] = Field(None, description="Interpreter for .py local scripts. Default <scripts_root>/.venv, else the relay's own. RELAY_SCRIPTS_PYTHON wins.")
+    config_dir: Optional[str] = Field(None, description="When set, SCRIPT_CONFIG is <config_dir>/<script folder>/config.json if that file exists. RELAY_SCRIPTS_CONFIG_DIR wins.")
+
+
 class SchedulerSettings(BaseModel):
+    local: LocalScriptsSettings = Field(default_factory=LocalScriptsSettings)
     executor_port: int = Field(8095, description="Port of the scheduler endpoint on every machine_scheduler machine.")
     relay_ip: str = Field("10.101.8.85", description="Relay source IP the machine endpoints allow. Used only by config_maker.")
     tick_seconds: float = Field(1, gt=0, description="Seconds between scheduler ticks.")
     health_probe_seconds: float = Field(5, gt=0, description="Seconds between endpoint health probes.")
     health_down_after_misses: int = Field(2, ge=1, description="Consecutive missed probes before an endpoint is down.")
-    default_timeout_minutes: float = Field(0, ge=0, description="Run timeout in minutes when neither schedule nor machine sets one. 0 means no timeout.")
+    default_timeout_minutes: float = Field(60, ge=0, description="Run timeout in minutes when neither schedule nor machine sets a non-zero one (0 or unset). 0 here falls back to 60.")
     default_retries: int = Field(0, ge=0, description="Retries after a failed attempt when a schedule sets none.")
     default_retry_delay_seconds: float = Field(60, ge=0, description="Wait between attempts when a schedule sets none.")
     default_fail_threshold: int = Field(3, ge=1, description="Consecutive failed runs that raise the schedule alert.")
@@ -488,6 +519,11 @@ class SchedulerSettings(BaseModel):
     log_keep_days: int = Field(90, ge=0, description="Run log entries newer than this are kept.")
     log_keep_runs: int = Field(1000, ge=0, description="Newest run log entries per schedule that are kept. The larger retention of days or runs wins.")
     log_output_tail_kb: int = Field(64, ge=1, description="Cap on stored stdout and stderr per run.")
+    log_max_age_days: int = Field(
+        30, ge=1, le=3650,
+        description="Finished runs whose end time is more than this many days ago are deleted from the run history at startup and "
+        "once a day, whatever log_keep_runs says. Unfinished or undated rows and the newest row of each schedule are kept.",
+    )
     extra_allowed_ips: list[str] = Field(
         default_factory=list, description="Machine-side setting (config_maker); the relay only validates it."
     )

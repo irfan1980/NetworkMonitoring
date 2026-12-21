@@ -29,8 +29,8 @@ def test_load_startup_refuses_invalid_json(tmp_path: Path):
         store.load_startup()
 
 
-def test_load_startup_refuses_missing_required_credential(write_config, config_dict):
-    del config_dict["settings"]["ack_pin"]
+def test_load_startup_refuses_invalid_settings(write_config, config_dict):
+    config_dict["settings"]["log_retention_days"] = 0
     path = write_config(config_dict)
     store = ConfigStore(path)
     with pytest.raises(StartupConfigError):
@@ -184,13 +184,13 @@ def test_get_picks_up_a_real_change(write_config, config_dict):
     store.load_startup()
     first = store.get()
 
-    config_dict["settings"]["ack_pin"] = "9999"
+    config_dict["settings"]["log_retention_days"] = 99
     time.sleep(0.02)
     write_config(config_dict)
 
     second = store.get()
     assert second is not first
-    assert second.settings.ack_pin == "9999"
+    assert second.settings.log_retention_days == 99
 
 
 def test_get_falls_back_to_last_known_good_on_bad_reload(write_config, config_dict):
@@ -215,7 +215,7 @@ def test_get_falls_back_to_last_known_good_on_valid_json_invalid_schema(write_co
 
     time.sleep(0.02)
     broken = dict(config_dict)
-    del broken["settings"]["ack_pin"]
+    broken["settings"]["log_retention_days"] = 0
     path.write_text(json.dumps(broken), encoding="utf-8")
 
     result = store.get()
@@ -232,13 +232,13 @@ def test_get_recovers_once_the_file_is_fixed_again(write_config, config_dict):
     path.write_text("{broken", encoding="utf-8")
     broken_read = store.get()
 
-    config_dict["settings"]["ack_pin"] = "5678"
+    config_dict["settings"]["log_retention_days"] = 56
     time.sleep(0.02)
     write_config(config_dict)
     fixed = store.get()
 
     assert fixed is not broken_read
-    assert fixed.settings.ack_pin == "5678"
+    assert fixed.settings.log_retention_days == 56
 
 
 def test_force_reload_before_load_startup_raises_runtime_error(tmp_path: Path):
@@ -253,14 +253,14 @@ def test_force_reload_rereads_even_with_an_unchanged_mtime(write_config, config_
     store.load_startup()
     original_mtime = path.stat().st_mtime
 
-    config_dict["settings"]["ack_pin"] = "5678"
+    config_dict["settings"]["log_retention_days"] = 56
     path.write_text(json.dumps(config_dict), encoding="utf-8")
     os_stat_mtime_matches = path.stat().st_mtime == original_mtime
 
     ok, error = store.force_reload()
     assert ok is True
     assert error is None
-    assert store.get().settings.ack_pin == "5678"
+    assert store.get().settings.log_retention_days == 56
     del os_stat_mtime_matches
 
 
@@ -299,17 +299,17 @@ async def test_config_refresh_loop_force_reloads_on_its_own_interval(write_confi
     store = ConfigStore(path)
     store.load_startup()
 
-    config_dict["settings"]["ack_pin"] = "9999"
+    config_dict["settings"]["log_retention_days"] = 99
     path.write_text(json.dumps(config_dict), encoding="utf-8")
 
     loop = ConfigRefreshLoop(store)
     task = asyncio.create_task(loop.run_forever())
     try:
         for _ in range(200):
-            if store.get().settings.ack_pin == "9999":
+            if store.get().settings.log_retention_days == 99:
                 break
             await asyncio.sleep(0.01)
-        assert store.get().settings.ack_pin == "9999"
+        assert store.get().settings.log_retention_days == 99
     finally:
         loop.stop()
         task.cancel()
@@ -355,3 +355,12 @@ async def test_config_refresh_loop_stop_ends_run_forever(write_config, config_di
     loop.stop()
     await asyncio.wait_for(task, timeout=3.0)
     assert task.done()
+
+
+def test_legacy_ack_pin_is_ignored_with_a_warning(write_config, config_dict, caplog):
+    config_dict["settings"]["ack_pin"] = "1234"
+    store = ConfigStore(write_config(config_dict))
+    with caplog.at_level("WARNING", logger="relay.config"):
+        config = store.load_startup()
+    assert not hasattr(config.settings, "ack_pin")
+    assert "ack_pin is no longer used" in caplog.text and "1234" not in caplog.text

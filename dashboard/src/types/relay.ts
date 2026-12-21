@@ -293,8 +293,8 @@ export interface AckResultMessage {
   type: 'ackResult';
   alertId: string;
   ok: boolean;
-  error?: 'invalid_pin' | 'not_found' | string;
-  reason?: 'invalid_pin' | 'rate_limited' | 'unknown_alert' | string | null;
+  error?: 'invalid_secret' | 'not_found' | string;
+  reason?: 'invalid_secret' | 'rate_limited' | 'unknown_alert' | string | null;
 }
 
 export type RelayInMessage =
@@ -325,7 +325,7 @@ export interface AckRequestMessage {
   type: 'ack';
   alertId: string;
   ackedBy: string;
-  pin: string;
+  account_secret: string;
 }
 
 export type RelayOutMessage =
@@ -389,10 +389,16 @@ export type SchedulerState = 'up' | 'down' | 'auth_rejected' | 'off';
 
 export type ScheduleHealth = 'green' | 'red' | 'grey';
 
+export type ScheduleTarget = 'remote' | 'local';
+
+export type ScheduleEnv = 'test' | 'production';
+
 export interface ScheduleSummary {
   id: number;
   name: string;
-  machine_id: number;
+  target?: ScheduleTarget;
+  env?: ScheduleEnv | null;
+  machine_id: number | null;
   script: string;
   trigger_summary: string;
   next_run: string | null;

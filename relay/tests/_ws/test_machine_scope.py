@@ -22,7 +22,6 @@ def _config() -> RelayConfig:
                     "web_client_id": "w", "web_client_secret": "ws",
                     "app_client_id": "a", "app_client_secret": "as",
                 },
-                "ack_pin": "1234",
             },
             "alerts": {},
             "service_busses": [
